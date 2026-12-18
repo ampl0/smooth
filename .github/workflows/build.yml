@@ -25,7 +25,7 @@ jobs:
           mkdir -p /tmp/hostcheck/classes
           javac -d /tmp/hostcheck/classes \
             $SRC/VideoProbe.java $SRC/ScanEngine.java $SRC/Ledger.java \
-            $SRC/CompressPlanner.java $SRC/FolderEntry.java \
+            $SRC/CompressPlanner.java $SRC/CustomPreset.java $SRC/FolderEntry.java \
             tools/host-test/TestMain.java
           java -Dfixtures=$PWD/tools/host-test/fixtures \
             -cp /tmp/hostcheck/classes app.smooth.TestMain
