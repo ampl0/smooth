@@ -11,6 +11,8 @@ import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.BatteryManager;
 import android.os.Build;
+import android.os.PowerManager;
+import android.os.StatFs;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -105,6 +107,8 @@ public final class CompressService extends Service {
         long totalSaved = 0;
         for (ScanEngine.Candidate cand : queue) {
             if (CANCEL.get()) break;
+            waitIfHot();
+            if (CANCEL.get()) break;
             progressLabel = "Compressing " + cand.name + "…";
             progress = 0;
             notifyProgress(progressLabel, 0);
@@ -137,6 +141,19 @@ public final class CompressService extends Service {
         File tmpSrc = null;
         FolderEntry folder = findFolder(prefs, cand.folderKey);
 
+        // Low-storage guard: temp output (+ temp source copy for SAF) must fit
+        // before we start, or the job dies mid-write. Estimate from the plan.
+        CompressPlanner.Plan guardPlan = prefs.planForCandidate(cand);
+        long estOut = guardPlan.estOutBytes > 0 ? guardPlan.estOutBytes : cand.size / 2;
+        long needed = estOut + (SafFolders.isSafPath(cand.path) ? cand.size : 0);
+        long freeBytes = -1;
+        try { freeBytes = new StatFs(workDir.getAbsolutePath()).getAvailableBytes(); } catch (Exception ignored) {}
+        if (freeBytes >= 0 && freeBytes < needed * 12 / 10 + 10L * 1024 * 1024) {
+            throw new java.io.IOException("Not enough free space (need ~"
+                    + CompressPlanner.Fmt.size(needed) + ", have "
+                    + CompressPlanner.Fmt.size(freeBytes) + ")");
+        }
+
         if (SafFolders.isSafPath(cand.path)) {
             tmpSrc = new File(workDir, "src_" + System.currentTimeMillis() + "_" + safeName(cand.name));
             long n = SafFolders.copyToFile(this, cand.path, tmpSrc);
@@ -149,7 +166,7 @@ public final class CompressService extends Service {
             if (cand.probe == null) cand.probe = VideoProbe.probe(srcFile);
         }
 
-        CompressPlanner.Plan plan = prefs.planFor(cand.probe, cand.size);
+        CompressPlanner.Plan plan = prefs.planForCandidate(cand);
         File tmpOut = new File(workDir, "out_" + System.currentTimeMillis() + ".mp4");
         long jobStart = System.currentTimeMillis();
         Transcoder transcoder = new Transcoder(CANCEL, new Transcoder.Listener() {
@@ -234,7 +251,7 @@ public final class CompressService extends Service {
         e.origPath = cand.path;
         e.newPath = "";
         e.name = cand.name;
-        try { e.plan = prefs.planFor(cand.probe, cand.size).summary; } catch (Exception ignored) {}
+        try { e.plan = prefs.planForCandidate(cand).summary; } catch (Exception ignored) {}
         String m = cause.getMessage() == null ? cause.toString() : cause.getMessage();
         e.error = m.length() > 160 ? m.substring(0, 160) : m;
         return e;
@@ -243,6 +260,25 @@ public final class CompressService extends Service {
     private FolderEntry findFolder(SmoothPrefs prefs, String key) {
         for (FolderEntry f : prefs.folders()) if (f.key().equals(key)) return f;
         return null;
+    }
+
+    /** Pause briefly while the device reports severe thermal throttling (API 29+). Bounded: proceeds anyway after ~2 min. */
+    private void waitIfHot() {
+        if (Build.VERSION.SDK_INT < 29) return;
+        try {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm == null) return;
+            for (int i = 0; i < 24; i++) {
+                if (CANCEL.get()) return;
+                int status = pm.getCurrentThermalStatus();
+                if (status < PowerManager.THERMAL_STATUS_SEVERE) return;
+                progressLabel = "Paused — phone is getting hot…";
+                notifyProgress(progressLabel, 0);
+                Thread.sleep(5000);
+            }
+        } catch (Exception ignored) {
+            // Thermal API unavailable (e.g. headless guest): proceed.
+        }
     }
 
     private boolean isCharging() {

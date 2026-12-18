@@ -8,12 +8,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.PorterDuff;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.MediaMetadataRetriever;
 import android.net.Uri;
 import android.os.Build;
+import android.os.ParcelFileDescriptor;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
@@ -34,14 +38,18 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Smooth — background video shrinker.
@@ -547,16 +555,21 @@ public final class MainActivity extends Activity {
         row.setLayoutParams(rp);
         row.setClickable(true);
 
-        // thumb
+        // thumb: gradient + play glyph until a real frame arrives (guest keeps fallback)
         FrameLayout thumb = new FrameLayout(this);
         thumb.setBackgroundResource(R.drawable.bg_thumb);
         ImageView play = new ImageView(this);
         play.setImageResource(R.drawable.ic_play);
         play.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
         thumb.addView(play, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+        final ImageView thumbImg = new ImageView(this);
+        thumbImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbImg.setVisibility(View.GONE);
+        thumb.addView(thumbImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(dp(52), dp(52));
         thLp.rightMargin = dp(12);
         row.addView(thumb, thLp);
+        loadThumb(c, thumbImg, play);
 
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
@@ -599,6 +612,86 @@ public final class MainActivity extends Activity {
         return row;
     }
 
+    // ---- thumbnails (memory LRU + disk JPEG cache; failures keep the gradient) ----
+
+    private static final ExecutorService THUMB_BG = Executors.newSingleThreadExecutor();
+    private final Map<String, Bitmap> thumbMem = java.util.Collections.synchronizedMap(
+            new LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<String, Bitmap> eldest) { return size() > 48; }
+            });
+
+    private void loadThumb(final ScanEngine.Candidate c, final ImageView target, final ImageView playIcon) {
+        final String key = c.path + "|" + c.size + "|" + c.lastModified;
+        Bitmap hit = thumbMem.get(key);
+        if (hit != null) {
+            target.setImageBitmap(hit);
+            target.setVisibility(View.VISIBLE);
+            playIcon.setVisibility(View.GONE);
+            return;
+        }
+        THUMB_BG.execute(() -> {
+            Bitmap bmp = decodeThumbDisk(key);
+            if (bmp == null) bmp = generateThumb(c, key);
+            if (bmp != null) thumbMem.put(key, bmp);
+            final Bitmap show = bmp;
+            runOnUiThread(() -> {
+                if (show != null && target.isAttachedToWindow()) {
+                    target.setImageBitmap(show);
+                    target.setVisibility(View.VISIBLE);
+                    playIcon.setVisibility(View.GONE);
+                }
+            });
+        });
+    }
+
+    private File thumbFile(String key) {
+        File dir = new File(getCacheDir(), "thumbs");
+        dir.mkdirs();
+        return new File(dir, Integer.toHexString(key.hashCode()) + ".jpg");
+    }
+
+    private Bitmap decodeThumbDisk(String key) {
+        try {
+            File f = thumbFile(key);
+            if (!f.isFile() || f.length() == 0) return null;
+            return BitmapFactory.decodeFile(f.getAbsolutePath());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private Bitmap generateThumb(ScanEngine.Candidate c, String key) {
+        MediaMetadataRetriever mmr = new MediaMetadataRetriever();
+        ParcelFileDescriptor pfd = null;
+        try {
+            if (SafFolders.isSafPath(c.path)) {
+                pfd = getContentResolver().openFileDescriptor(
+                        Uri.parse(SafFolders.docUriOf(c.path)), "r");
+                if (pfd == null) return null;
+                mmr.setDataSource(pfd.getFileDescriptor());
+            } else {
+                mmr.setDataSource(c.path);
+            }
+            Bitmap frame = null;
+            try { frame = mmr.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC); } catch (Exception ignored) {}
+            if (frame == null) { try { frame = mmr.getFrameAtTime(); } catch (Exception ignored) {} }
+            if (frame == null) return null;
+            int tw = 240;
+            Bitmap scaled = frame.getWidth() > tw
+                    ? Bitmap.createScaledBitmap(frame, tw, Math.max(1, frame.getHeight() * tw / frame.getWidth()), true)
+                    : frame;
+            try (FileOutputStream out = new FileOutputStream(thumbFile(key))) {
+                scaled.compress(Bitmap.CompressFormat.JPEG, 80, out);
+            } catch (Exception ignored) {}
+            return scaled;
+        } catch (Exception e) {
+            return null; // headless guest (no extractor) lands here: gradient fallback
+        } finally {
+            try { mmr.release(); } catch (Exception ignored) {}
+            if (pfd != null) try { pfd.close(); } catch (Exception ignored) {}
+        }
+    }
+
     private String candidateMeta(ScanEngine.Candidate c) {
         StringBuilder sb = new StringBuilder();
         sb.append(CompressPlanner.Fmt.size(c.size));
@@ -612,7 +705,7 @@ public final class MainActivity extends Activity {
 
     private String candidatePlanLine(ScanEngine.Candidate c) {
         if (c.probe == null) return null;
-        CompressPlanner.Plan plan = prefs.planFor(c.probe, c.size);
+        CompressPlanner.Plan plan = prefs.planForCandidate(c);
         if (plan.estOutBytes <= 0) return "→ " + plan.summary;
         long pct = c.size > 0 ? Math.round((plan.estOutBytes * 100.0) / c.size) : 100;
         if (pct >= 98) return "→ already small (" + plan.summary + ")";
@@ -645,6 +738,10 @@ public final class MainActivity extends Activity {
         p.addView(intro);
 
         sectionHead(p, "Your folders", "");
+        TextView modeHint = text("Tap a folder's Mode chip to override the global shrink preset for that folder only.", 12.5f, false, MUTED);
+        LinearLayout.LayoutParams mhLp = matchWrap(); mhLp.topMargin = dp(4);
+        modeHint.setLayoutParams(mhLp);
+        p.addView(modeHint);
         List<FolderEntry> folders = prefs.folders();
         if (folders.isEmpty()) {
             LinearLayout c = card();
@@ -691,6 +788,14 @@ public final class MainActivity extends Activity {
             TextView mt = text(meta, 12, false, ACCENT);
             LinearLayout.LayoutParams mp = matchWrap(); mp.topMargin = dp(2);
             mid.addView(mt, mp);
+            // per-folder mode override chip (tap cycles Global→Balanced→Smaller→%→Target)
+            final TextView modeChip = chip("Mode: " + folderModeLabel(f.mode), ACCENT_DARK, CHIP_BG);
+            LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            mcLp.topMargin = dp(6);
+            modeChip.setLayoutParams(mcLp);
+            modeChip.setClickable(true);
+            modeChip.setOnClickListener(v -> cycleFolderMode(f));
+            mid.addView(modeChip);
             row.addView(mid);
 
             FrameLayout del = new FrameLayout(this);
@@ -739,6 +844,36 @@ public final class MainActivity extends Activity {
         note.setLayoutParams(nLp);
         p.addView(note);
         return p;
+    }
+
+    private String folderModeLabel(String rawMode) {
+        if (rawMode == null || rawMode.isEmpty()) return "Global";
+        try {
+            switch (CompressPlanner.Mode.valueOf(rawMode)) {
+                case BALANCED: return "Balanced";
+                case SMALLER: return "Smaller";
+                case PERCENT: return "% of original";
+                case TARGET_SIZE: return "Target MB";
+                default: return "Global";
+            }
+        } catch (Exception e) {
+            return "Global";
+        }
+    }
+
+    private void cycleFolderMode(FolderEntry f) {
+        String[] cycle = {"", CompressPlanner.Mode.BALANCED.name(), CompressPlanner.Mode.SMALLER.name(),
+                CompressPlanner.Mode.PERCENT.name(), CompressPlanner.Mode.TARGET_SIZE.name()};
+        int idx = 0;
+        for (int i = 0; i < cycle.length; i++) if (cycle[i].equals(f.mode == null ? "" : f.mode)) idx = i;
+        String next = cycle[(idx + 1) % cycle.length];
+        List<FolderEntry> all = prefs.folders();
+        for (FolderEntry x : all) if (x.key().equals(f.key())) x.mode = next;
+        prefs.setFolders(all);
+        folderCounts.remove(f.key());
+        toast(f.label + ": mode " + folderModeLabel(next));
+        rebuildCurrent();
+        scanAsync(false);
     }
 
     private String presetPath(String dirName) {
@@ -995,7 +1130,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout about = card();
         about.addView(text("About Smooth", 16, true, INK));
-        TextView ab = text("Version 1.0.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
+        TextView ab = text("Version 1.0.1 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
                 13.5f, false, MUTED);
         LinearLayout.LayoutParams abLp = matchWrap(); abLp.topMargin = dp(4);
         about.addView(ab, abLp);
@@ -1134,7 +1269,7 @@ public final class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(20), dp(4), dp(20), dp(4));
-        CompressPlanner.Plan plan = c.probe != null ? prefs.planFor(c.probe, c.size) : null;
+        CompressPlanner.Plan plan = c.probe != null ? prefs.planForCandidate(c) : null;
         body.addView(detailRow("File", c.name));
         body.addView(detailRow("Folder", c.folderLabel));
         body.addView(detailRow("Size", CompressPlanner.Fmt.size(c.size)));
@@ -1196,6 +1331,24 @@ public final class MainActivity extends Activity {
         if (!e.newPath.isEmpty()) body.addView(detailText("Result path", e.newPath));
         if (!e.error.isEmpty()) body.addView(detailText("Error", e.error));
 
+        if (e.status == Ledger.Status.COMPRESSED && !e.newPath.isEmpty()) {
+            LinearLayout actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams aLp = matchWrap(); aLp.topMargin = dp(14);
+            actions.setLayoutParams(aLp);
+            TextView openBtn = text("Open file", 14.5f, true, ACCENT);
+            openBtn.setPadding(dp(10), dp(10), dp(16), dp(10));
+            openBtn.setClickable(true);
+            openBtn.setOnClickListener(v -> openEntryFile(e, false));
+            actions.addView(openBtn);
+            TextView shareBtn = text("Share file", 14.5f, true, ACCENT);
+            shareBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+            shareBtn.setClickable(true);
+            shareBtn.setOnClickListener(v -> openEntryFile(e, true));
+            actions.addView(shareBtn);
+            body.addView(actions);
+        }
+
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("History entry")
                 .setView(body);
@@ -1216,6 +1369,75 @@ public final class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------------ actions
+
+    private static String mimeForName(String name) {
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        if (n.endsWith(".mov")) return "video/quicktime";
+        if (n.endsWith(".mkv")) return "video/x-matroska";
+        if (n.endsWith(".webm")) return "video/webm";
+        if (n.endsWith(".3gp")) return "video/3gpp";
+        return "video/mp4";
+    }
+
+    /** Open (view) or share a compressed result. Copies outside-root files into cache/shared first. */
+    private void openEntryFile(final Ledger.Entry e, final boolean share) {
+        new Thread(() -> {
+            Uri uri = null;
+            String mime = mimeForName(e.name);
+            try {
+                File file = null;
+                if (SafFolders.isSafPath(e.newPath)) {
+                    File dir = new File(getCacheDir(), "shared");
+                    dir.mkdirs();
+                    file = new File(dir, e.name);
+                    if (SafFolders.copyToFile(this, e.newPath, file) <= 0) file = null;
+                } else {
+                    file = new File(e.newPath);
+                    if (!file.isFile()) file = null;
+                }
+                if (file != null) {
+                    uri = SmoothProvider.uriForFile(this, file);
+                    if (uri == null) {
+                        File dir = new File(getCacheDir(), "shared");
+                        dir.mkdirs();
+                        File copy = new File(dir, file.getName());
+                        try (InputStream in = new java.io.FileInputStream(file);
+                             FileOutputStream out = new FileOutputStream(copy)) {
+                            byte[] buf = new byte[1 << 16];
+                            int n;
+                            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                        }
+                        uri = SmoothProvider.uriForFile(this, copy);
+                    }
+                }
+            } catch (Exception ignored) {}
+            final Uri useUri = uri;
+            final String useMime = mime;
+            runOnUiThread(() -> {
+                if (useUri == null) {
+                    toast("Couldn't open that file (gone or no permission).");
+                    return;
+                }
+                try {
+                    Intent i;
+                    if (share) {
+                        i = new Intent(Intent.ACTION_SEND);
+                        i.putExtra(Intent.EXTRA_STREAM, useUri);
+                        i.setType(useMime);
+                        i.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(i, "Share video"));
+                    } else {
+                        i = new Intent(Intent.ACTION_VIEW);
+                        i.setDataAndType(useUri, useMime);
+                        i.setFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(i);
+                    }
+                } catch (Exception ex) {
+                    toast("No app can open this file type.");
+                }
+            });
+        }).start();
+    }
 
     private void deleteHistoryFile(final Ledger.Entry e) {
         new Thread(() -> {

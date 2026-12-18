@@ -62,6 +62,21 @@ public final class SmoothPrefs {
         return CompressPlanner.plan(probe, fileSize, mode(), percent(), targetMb());
     }
 
+    /** Plan for a candidate, honoring its folder's mode override when set. */
+    public CompressPlanner.Plan planForCandidate(ScanEngine.Candidate cand) {
+        CompressPlanner.Mode m = mode();
+        if (cand != null && cand.folderKey != null) {
+            for (FolderEntry f : folders()) {
+                if (f.key().equals(cand.folderKey) && f.mode != null && !f.mode.isEmpty()) {
+                    try { m = CompressPlanner.Mode.valueOf(f.mode); } catch (Exception ignored) {}
+                    break;
+                }
+            }
+        }
+        return CompressPlanner.plan(cand != null ? cand.probe : null,
+                cand != null ? cand.size : 0, m, percent(), targetMb());
+    }
+
     // ---- folders ------------------------------------------------------------
 
     public List<FolderEntry> folders() {
@@ -76,6 +91,7 @@ public final class SmoothPrefs {
                 f.type = o.optString("t", FolderEntry.TYPE_FS);
                 f.path = o.optString("p", "");
                 f.label = o.optString("l", "");
+                f.mode = o.optString("m", "");
                 if (!f.path.isEmpty()) out.add(f);
             }
         } catch (Exception ignored) {
@@ -91,6 +107,7 @@ public final class SmoothPrefs {
                 o.put("t", f.type);
                 o.put("p", f.path);
                 o.put("l", f.label);
+                o.put("m", f.mode == null ? "" : f.mode);
                 arr.put(o);
             }
             sp.edit().putString("folders", arr.toString()).apply();

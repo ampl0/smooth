@@ -42,7 +42,12 @@ Checksums are in the release's `SHA256SUMS.txt`. Install the APK, open
 
 - Works **fully offline** — the app has no INTERNET permission at all.
 - **Background jobs** run as a foreground service with live progress and a
-  completion notification; you can leave the app mid-compression.
+  completion notification; you can leave the app mid-compression. Jobs
+  refuse to start without enough free space for the output, and pause
+  briefly if the phone reports severe thermal throttling.
+- **Real thumbnails** on every waiting row (cached frames; gradient
+  fallback), and **per-folder modes**: tap a folder's Mode chip to give
+  just that folder its own shrink preset.
 - **Compress with Smooth** from any app: send it a video and it lands in the
   watch folder, ready to shrink.
 - Shrink presets: **Balanced** (longest side ≤1280px, ~40% smaller),

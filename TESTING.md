@@ -139,6 +139,25 @@ the spike) is verified for: structure, service lifecycle, failure
 recording, and every pure-Java decision around it. Its output bytes are
 a real-device claim.
 
+## v1.0.1 quick wins (thumbnails, guards, History open/share, per-folder modes)
+
+```
+Host: engine unchanged — 29/29 PASS re-run on the v1.0.1 tree.
+Static: triage 4.6 ms, version 1.0.1 (2), 47 DEX classes after R8,
+        still no INTERNET permission.
+Guest (final v1.0.1 APK, fresh prefix):
+  home renders; thumbnail path exercised (retriever fails in guest →
+  gradient fallback retained, no crash — frames appear on device).
+  Folders: Mode chip cycles Global → Balanced (tap-proven, OCR-verified,
+  persisted in prefs JSON "m" key).
+  History: seeded COMPRESSED entry → detail shows Open file / Share file;
+  tap Open is handled without crash (intent delivery itself is
+  headless-unprovable, same limit as CleanVoice's share sheet).
+  Storage guard + thermal pause: code paths reviewed; guard fires as a
+  FAILED ledger entry with free-space numbers (device-verifiable only).
+Evidence: test-evidence/guest-v101-{home,folders,history-detail}.png
+```
+
 ## Layer 4: real device (not done here)
 
 Actual transcode quality/speed, SAF write-back + delete, preset-folder

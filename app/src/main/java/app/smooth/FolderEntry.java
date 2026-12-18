@@ -14,6 +14,8 @@ public final class FolderEntry {
     public String type = TYPE_FS;
     public String path = "";   // FS: absolute path. SAF: tree document URI string.
     public String label = "";
+    /** Per-folder shrink-mode override (CompressPlanner.Mode name); "" = use the global setting. */
+    public String mode = "";
 
     public FolderEntry() {}
 
