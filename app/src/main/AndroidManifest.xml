@@ -46,6 +46,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Auto-watch: content-triggered job on new media (see WatchJobService). -->
+        <service
+            android:name=".WatchJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+
         <!-- Framework-only content provider used to share compressed files. -->
         <provider
             android:name=".SmoothProvider"

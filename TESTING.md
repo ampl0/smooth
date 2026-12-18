@@ -184,6 +184,34 @@ Evidence: test-evidence/v11-{select,folders,settings,settings2,history}.png
 ```
 ```
 
+## v1.2.0 (audio re-encode, HEVC/VBR, auto-watch, polish)
+
+```
+Host: 32/32 PASS (test-evidence/host-test.txt refreshed).
+Encoder-mode experiment (host ffmpeg, synthetic testsrc2 fixture 720p/8s,
+source 6.13MB — directional only, not camera content):
+  x264 CRF23  2.76MB SSIM_All 0.9939 | x264 CRF28 1.44MB SSIM 0.9855
+  x264 3.7Mbps (60%) 3.80MB SSIM 0.9967 | x265 CRF28 2.14MB SSIM 0.9901
+  Read: quality modes reach near-equal SSIM at far smaller sizes on this
+  fixture; bitrate mode is the most size-predictable. Defaults kept:
+  VBR-with-ceiling for Balanced/Res presets when supported, CQ only for
+  Near-lossless, strict bitrate for %/target-size modes.
+Guest (final v1.0.1→v1.2.0 APK, fresh prefix):
+  Home sort chips render with 2 candidates; tap "Newest" reorders
+  (reel-download.mp4 first — downstream proof).
+  WatchJobService.schedule() initially threw in-guest:
+  "Can't call addTriggerContentUri() on a persisted job" — real Android
+  restriction; fixed by dropping setPersisted (re-armed on launch),
+  re-verified: 0 schedule failures.
+  Settings: Auto-shrink switch + Battery & heat card render (screenshot);
+  completion notifications now carry a History action (tap target in
+  MainActivity via "tab" extra).
+  Audio re-encode + HEVC encode: NOT guest-provable (extractor dead,
+  sync encoder silent — same ceiling as before); packet-remux and
+  configure-fallback chains are compile+review verified only.
+Evidence: test-evidence/v12-settings.png (+ OCR records for sort)
+```
+
 ## Layer 4: real device (not done here)
 
 Actual transcode quality/speed, SAF write-back + delete, preset-folder

@@ -37,6 +37,7 @@ public final class Transcoder {
         public long outBytes;
         public int width, height, frames;
         public boolean audioCopied;
+        public boolean audioReencoded;
         public boolean audioPresent;
     }
 
@@ -158,28 +159,34 @@ public final class Transcoder {
     }
 
     /**
-     * Configure the H.264 encoder. Near-lossless tries constant-quality mode
-     * (EncoderCapabilities.BITRATE_MODE_CQ + "quality" near the top of the
-     * supported range); Gentle mode asks for the lowest encoder complexity.
-     * Any failure with the extras falls back to a plain bitrate configure on
-     * a fresh encoder instance.
+     * Configure the video encoder (H.264, or HEVC when the plan asks for it
+     * and the device has an encoder for it). Near-lossless tries
+     * constant-quality mode; balanced/resolution modes try variable bitrate
+     * with the plan bitrate as ceiling; Gentle asks for the lowest encoder
+     * complexity. Failures fall back through plain-bitrate tries, and HEVC
+     * falls back to H.264 before giving up.
      */
     private MediaCodec configureEncoder(int dstW, int dstH, int fps, CompressPlanner.Plan plan) throws Exception {
-        boolean useExtras = plan.preferCq || plan.gentle;
-        for (int attempt = 0; attempt < 2; attempt++) {
-            MediaCodec e = MediaCodec.createEncoderByType("video/avc");
-            MediaFormat efmt = MediaFormat.createVideoFormat("video/avc", dstW, dstH);
+        String wantMime = plan.outputMime == null || plan.outputMime.isEmpty() ? "video/avc" : plan.outputMime;
+        String[] tries = "video/hevc".equals(wantMime)
+                ? new String[]{"video/hevc", "video/hevc", "video/avc"}
+                : new String[]{"video/avc", "video/avc"};
+        for (int attempt = 0; attempt < tries.length; attempt++) {
+            String encMime = tries[attempt];
+            boolean extras = attempt == 0;
+            MediaCodec e = MediaCodec.createEncoderByType(encMime);
+            MediaFormat efmt = MediaFormat.createVideoFormat(encMime, dstW, dstH);
             efmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
             efmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             efmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
             boolean cq = false;
-            if (useExtras && attempt == 0) {
+            if (extras) {
+                MediaCodecInfo.EncoderCapabilities caps = null;
                 try {
-                    MediaCodecInfo.EncoderCapabilities caps = null;
-                    try {
-                        MediaCodecInfo.CodecCapabilities cc = e.getCodecInfo().getCapabilitiesForType("video/avc");
-                        if (cc != null) caps = cc.getEncoderCapabilities();
-                    } catch (Exception ignored) {}
+                    MediaCodecInfo.CodecCapabilities cc = e.getCodecInfo().getCapabilitiesForType(encMime);
+                    if (cc != null) caps = cc.getEncoderCapabilities();
+                } catch (Exception ignored) {}
+                try {
                     if (plan.preferCq && caps != null && caps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ)) {
                         efmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ);
                         try {
@@ -190,7 +197,10 @@ public final class Transcoder {
                             }
                         } catch (Exception ignored) {}
                         cq = true;
-                        log("encoder: constant-quality mode");
+                        log("encoder: constant-quality mode (" + encMime + ")");
+                    } else if (plan.preferVbr && caps != null && caps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR)) {
+                        efmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR);
+                        log("encoder: variable-bitrate mode (" + encMime + ")");
                     }
                     if (plan.gentle && caps != null) {
                         try {
@@ -206,15 +216,224 @@ public final class Transcoder {
             try {
                 e.configure(efmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 e.start();
+                if (!encMime.equals(wantMime)) log("encoder: fell back to H.264");
                 return e;
             } catch (Exception ex) {
-                log("encoder configure attempt " + attempt + " failed: " + ex.getMessage());
+                log("encoder configure (" + encMime + ") attempt " + attempt + " failed: " + ex.getMessage());
                 try { e.release(); } catch (Exception ignored) {}
-                if (attempt == 1) throw ex;
-                // retry plain
+                if (attempt == tries.length - 1) throw ex;
+                // retry: plain bitrate, then H.264
             }
         }
         throw new IOException("encoder configure failed");
+    }
+
+    /** One peeked packet for the remux merge. */
+    private static final class SampleBuf {
+        byte[] data; long pts; int flags;
+    }
+
+    private static SampleBuf readNextSample(MediaExtractor ex) {
+        ByteBuffer buf = ByteBuffer.allocate(1 << 19);
+        int sz = ex.readSampleData(buf, 0);
+        if (sz < 0) return null;
+        SampleBuf s = new SampleBuf();
+        s.data = new byte[sz];
+        buf.get(s.data, 0, sz);
+        s.pts = ex.getSampleTime();
+        s.flags = mapSampleFlags(ex.getSampleFlags());
+        ex.advance();
+        return s;
+    }
+
+    /** Packet-copy merge of a video-only MP4 and an audio-only M4A into one MP4 (no codecs involved). */
+    private void remuxCopy(File videoFile, File audioFile, File outFile) throws Exception {
+        MediaExtractor exV = new MediaExtractor();
+        MediaExtractor exA2 = new MediaExtractor();
+        MediaMuxer mux = null;
+        try {
+            exV.setDataSource(videoFile.getAbsolutePath());
+            exA2.setDataSource(audioFile.getAbsolutePath());
+            int vT = -1, aT = -1;
+            for (int i = 0; i < exV.getTrackCount(); i++) {
+                String m = exV.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
+                if (vT < 0 && m != null && m.startsWith("video/")) vT = i;
+            }
+            for (int i = 0; i < exA2.getTrackCount(); i++) {
+                String m = exA2.getTrackFormat(i).getString(MediaFormat.KEY_MIME);
+                if (aT < 0 && m != null && m.startsWith("audio/")) aT = i;
+            }
+            if (vT < 0) throw new IOException("remux: no video track");
+            exV.selectTrack(vT);
+            if (aT >= 0) exA2.selectTrack(aT);
+            mux = new MediaMuxer(outFile.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            try {
+                MediaFormat vf = exV.getTrackFormat(vT);
+                int rot = vf.containsKey(MediaFormat.KEY_ROTATION) ? vf.getInteger(MediaFormat.KEY_ROTATION) : 0;
+                if (rot == 90 || rot == 180 || rot == 270) mux.setOrientationHint(rot);
+            } catch (Exception ignored) {}
+            int muxV = mux.addTrack(exV.getTrackFormat(vT));
+            int muxA = aT >= 0 ? mux.addTrack(exA2.getTrackFormat(aT)) : -1;
+            mux.start();
+            SampleBuf sv = readNextSample(exV);
+            SampleBuf sa = aT >= 0 ? readNextSample(exA2) : null;
+            while (sv != null || sa != null) {
+                checkCancel();
+                boolean takeVideo;
+                if (sa == null) takeVideo = true;
+                else if (sv == null) takeVideo = false;
+                else takeVideo = sv.pts <= sa.pts;
+                if (takeVideo) {
+                    MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                    bi.offset = 0; bi.size = sv.data.length; bi.presentationTimeUs = sv.pts; bi.flags = sv.flags;
+                    mux.writeSampleData(muxV, ByteBuffer.wrap(sv.data), bi);
+                    sv = readNextSample(exV);
+                } else {
+                    MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
+                    bi.offset = 0; bi.size = sa.data.length; bi.presentationTimeUs = sa.pts; bi.flags = sa.flags;
+                    mux.writeSampleData(muxA, ByteBuffer.wrap(sa.data), bi);
+                    sa = readNextSample(exA2);
+                }
+            }
+            mux.stop();
+        } finally {
+            if (mux != null) try { mux.release(); } catch (Exception ignored) {}
+            try { exV.release(); } catch (Exception ignored) {}
+            try { exA2.release(); } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * Decode one audio track to PCM and re-encode it as AAC into an
+     * audio-only M4A (used when the source audio is not AAC and must not be
+     * dropped). Returns false when nothing usable was produced.
+     */
+    private boolean transcodeAudioToAac(File src, int aTrack, File dst) throws Exception {
+        if (dst.exists()) dst.delete();
+        MediaExtractor ex = new MediaExtractor();
+        MediaCodec decA = null, encA = null;
+        MediaMuxer muxA = null;
+        try {
+            ex.setDataSource(src.getAbsolutePath());
+            MediaFormat afmt = ex.getTrackFormat(aTrack);
+            String amime = afmt.getString(MediaFormat.KEY_MIME);
+            int sampleRate = afmt.containsKey(MediaFormat.KEY_SAMPLE_RATE) ? afmt.getInteger(MediaFormat.KEY_SAMPLE_RATE) : 44100;
+            if (sampleRate < 8000 || sampleRate > 192000) sampleRate = 44100;
+            int channels = afmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT) ? afmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT) : 2;
+            if (channels < 1) channels = 1;
+            if (channels > 2) channels = 2;
+            ex.selectTrack(aTrack);
+
+            decA = MediaCodec.createDecoderByType(amime);
+            decA.configure(afmt, null, null, 0);
+            decA.start();
+            encA = MediaCodec.createEncoderByType("audio/mp4a-latm");
+            MediaFormat efmt = MediaFormat.createAudioFormat("audio/mp4a-latm", sampleRate, channels);
+            efmt.setInteger(MediaFormat.KEY_BIT_RATE, channels >= 2 ? 128000 : 96000);
+            efmt.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC);
+            encA.configure(efmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+            encA.start();
+
+            muxA = new MediaMuxer(dst.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            final MediaCodec encAF = encA;
+            final MediaMuxer muxAF = muxA;
+            final int[] muxTrack = {-1};
+            final boolean[] muxOn = {false};
+            final int[] framesOut = {0};
+            final MediaCodec.BufferInfo encBi = new MediaCodec.BufferInfo();
+            java.util.function.Supplier<Boolean> drainEncA = () -> {
+                boolean first = true;
+                while (true) {
+                    int oi = encAF.dequeueOutputBuffer(encBi, first ? 2000 : 0);
+                    first = false;
+                    if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) return false;
+                    if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        if (!muxOn[0]) { muxTrack[0] = muxAF.addTrack(encAF.getOutputFormat()); muxAF.start(); muxOn[0] = true; }
+                    } else if (oi >= 0) {
+                        if (encBi.size > 0 && muxOn[0] && (encBi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                            muxAF.writeSampleData(muxTrack[0], encAF.getOutputBuffer(oi), encBi);
+                            framesOut[0]++;
+                        }
+                        encAF.releaseOutputBuffer(oi, false);
+                        if ((encBi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return true;
+                    }
+                }
+            };
+
+            java.util.ArrayDeque<Object[]> pcmQueue = new java.util.ArrayDeque<>();
+            int pcmOff = 0;
+            MediaCodec.BufferInfo decBi = new MediaCodec.BufferInfo();
+            boolean decInEos = false, decDone = false;
+            long guard = 0;
+            while (!decDone) {
+                checkCancel();
+                if (++guard > 2_000_000) throw new IOException("audio transcode stalled");
+                if (!decInEos) {
+                    int ii = decA.dequeueInputBuffer(2000);
+                    if (ii >= 0) {
+                        ByteBuffer ib = decA.getInputBuffer(ii);
+                        int sz = ex.readSampleData(ib, 0);
+                        if (sz < 0) {
+                            decA.queueInputBuffer(ii, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+                            decInEos = true;
+                        } else {
+                            decA.queueInputBuffer(ii, 0, sz, ex.getSampleTime(), mapSampleFlags(ex.getSampleFlags()));
+                            ex.advance();
+                        }
+                    }
+                }
+                int oi = decA.dequeueOutputBuffer(decBi, 5000);
+                if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    if (decInEos && pcmQueue.isEmpty()) break;
+                    continue;
+                }
+                if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || oi < 0) continue;
+                boolean eosFrame = (decBi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
+                if (decBi.size > 0) {
+                    byte[] pcm = new byte[decBi.size];
+                    decA.getOutputBuffer(oi).get(pcm, 0, decBi.size);
+                    pcmQueue.add(new Object[]{pcm, decBi.presentationTimeUs});
+                }
+                decA.releaseOutputBuffer(oi, false);
+                // feed queued PCM into the AAC encoder
+                while (!pcmQueue.isEmpty()) {
+                    int ei = encA.dequeueInputBuffer(0);
+                    if (ei < 0) { drainEncA.get(); break; }
+                    ByteBuffer ib = encA.getInputBuffer(ei);
+                    ib.clear();
+                    long bufPts = (Long) pcmQueue.peek()[1];
+                    while (ib.hasRemaining() && !pcmQueue.isEmpty()) {
+                        byte[] chunk = (byte[]) pcmQueue.peek()[0];
+                        int n = Math.min(ib.remaining(), chunk.length - pcmOff);
+                        ib.put(chunk, pcmOff, n);
+                        pcmOff += n;
+                        if (pcmOff >= chunk.length) { pcmQueue.poll(); pcmOff = 0; }
+                    }
+                    encA.queueInputBuffer(ei, 0, ib.position(), bufPts, 0);
+                }
+                drainEncA.get();
+                if (eosFrame) decDone = true;
+            }
+            // flush encoder
+            int ei = encA.dequeueInputBuffer(10000);
+            int tries = 0;
+            while (ei < 0 && tries++ < 40) {
+                if (drainEncA.get()) break;
+                ei = encA.dequeueInputBuffer(3000);
+            }
+            if (ei >= 0) {
+                try { encA.queueInputBuffer(ei, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); } catch (Exception ignored) {}
+            }
+            for (int i = 0; i < 200; i++) { if (drainEncA.get()) break; }
+            if (muxOn[0]) { try { muxA.stop(); } catch (Exception ignored) {} }
+            log("audio re-encode frames=" + framesOut[0] + " bytes=" + dst.length());
+            return framesOut[0] > 0 && dst.length() > 0;
+        } finally {
+            try { if (decA != null) { decA.stop(); decA.release(); } } catch (Exception ignored) {}
+            try { if (encA != null) { encA.stop(); encA.release(); } } catch (Exception ignored) {}
+            try { if (muxA != null) muxA.release(); } catch (Exception ignored) {}
+            try { ex.release(); } catch (Exception ignored) {}
+        }
     }
 
     public Result transcode(File in, File out, CompressPlanner.Plan plan) throws Exception {
@@ -258,8 +477,12 @@ public final class Transcoder {
             log("target " + dstW + "x" + dstH + " @" + plan.videoBitrate + " bps fps=" + outFps
                     + (plan.preferCq ? " (CQ preferred)" : "") + (plan.gentle ? " (gentle)" : ""));
 
-            // Audio: copy AAC through a second extractor; other codecs are dropped in v1.
+            // Audio: copy AAC through a second extractor; re-encode anything else to AAC
+            // (temp M4A + packet-copy remux) instead of dropping the track.
             MediaFormat audioFmt = null;
+            boolean wantAudioReencode = false;
+            File audioTmp = null;
+            File videoTmp = null;
             if (aTrack >= 0) {
                 res.audioPresent = true;
                 MediaFormat af = exV.getTrackFormat(aTrack);
@@ -281,7 +504,30 @@ public final class Transcoder {
                         res.audioCopied = false;
                     }
                 } else {
-                    log("audio: " + am + " not copied in v1 (video-only output)");
+                    wantAudioReencode = true;
+                    log("audio: " + am + " will be re-encoded to AAC");
+                }
+            }
+
+            if (wantAudioReencode) {
+                audioTmp = new File(out.getAbsolutePath() + ".audio.mp4");
+                videoTmp = new File(out.getAbsolutePath() + ".video.mp4");
+                try {
+                    if (transcodeAudioToAac(in, aTrack, audioTmp)) {
+                        res.audioReencoded = true;
+                    } else {
+                        if (audioTmp.exists()) audioTmp.delete();
+                        audioTmp = null;
+                        videoTmp = null;
+                        log("audio re-encode produced nothing; video-only output");
+                    }
+                } catch (Cancelled c) {
+                    throw c;
+                } catch (Exception e) {
+                    log("audio re-encode failed, video-only output: " + e.getMessage());
+                    if (audioTmp.exists()) audioTmp.delete();
+                    audioTmp = null;
+                    videoTmp = null;
                 }
             }
 
@@ -292,7 +538,8 @@ public final class Transcoder {
 
             enc = configureEncoder(dstW, dstH, outFps, plan);
 
-            muxer = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
+            File muxTarget = videoTmp != null ? videoTmp : out;
+            muxer = new MediaMuxer(muxTarget.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             if (rotation == 90 || rotation == 180 || rotation == 270) {
                 try { muxer.setOrientationHint(rotation); } catch (Exception ignored) {}
             }
@@ -389,6 +636,25 @@ public final class Transcoder {
             exV.release();
             if (exA != null) { exA.release(); exA = null; }
 
+            if (videoTmp != null) {
+                // merge the re-encoded audio back in (packet copy, no codecs)
+                try {
+                    if (audioTmp != null && audioTmp.isFile() && audioTmp.length() > 0) {
+                        remuxCopy(videoTmp, audioTmp, out);
+                    } else if (!videoTmp.renameTo(out)) {
+                        try (java.io.InputStream in2 = new java.io.FileInputStream(videoTmp);
+                             java.io.OutputStream out2 = new java.io.FileOutputStream(out)) {
+                            byte[] buf = new byte[1 << 16];
+                            int n;
+                            while ((n = in2.read(buf)) > 0) out2.write(buf, 0, n);
+                        }
+                    }
+                } finally {
+                    if (videoTmp.exists()) videoTmp.delete();
+                    if (audioTmp != null && audioTmp.exists()) audioTmp.delete();
+                }
+            }
+
             res.outBytes = out.length();
             res.frames = framesEncoded;
             if (framesEncoded == 0 || res.outBytes <= 0) throw new IOException("encoder produced no frames");
@@ -396,9 +662,13 @@ public final class Transcoder {
         } catch (Cancelled c) {
             cleanup(dec, exV);
             if (out.exists()) out.delete();
+            try { new File(out.getAbsolutePath() + ".audio.mp4").delete(); } catch (Exception ignored) {}
+            try { new File(out.getAbsolutePath() + ".video.mp4").delete(); } catch (Exception ignored) {}
             throw c;
         } catch (Exception e) {
             cleanup(dec, exV);
+            try { new File(out.getAbsolutePath() + ".audio.mp4").delete(); } catch (Exception ignored) {}
+            try { new File(out.getAbsolutePath() + ".video.mp4").delete(); } catch (Exception ignored) {}
             if (!(e instanceof IOException)) throw new IOException(String.valueOf(e.getMessage()), e);
             throw e;
         }

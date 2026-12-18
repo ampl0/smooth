@@ -2,6 +2,17 @@ plugins {
     id 'com.android.application'
 }
 
+// Optional release signing: copy keystore.properties.example to
+// keystore.properties (git-ignored) with your upload key to sign release
+// builds properly; without it, release builds fall back to the debug key
+// (installable test builds; CI uses this path).
+def keystorePropsFile = rootProject.file('keystore.properties')
+def hasReleaseKey = keystorePropsFile.exists()
+def releaseProps = new Properties()
+if (hasReleaseKey) {
+    keystorePropsFile.withInputStream { releaseProps.load(it) }
+}
+
 android {
     namespace 'app.smooth'
     compileSdk 34
@@ -10,8 +21,19 @@ android {
         applicationId "app.smooth"
         minSdk 26
         targetSdk 34
-        versionCode 3
-        versionName "1.1.0"
+        versionCode 4
+        versionName "1.2.0"
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(releaseProps['storeFile'])
+                storePassword releaseProps['storePassword']
+                keyAlias releaseProps['keyAlias']
+                keyPassword releaseProps['keyPassword']
+            }
+        }
     }
 
     splits {
@@ -28,9 +50,9 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            // Debug key keeps this test/release build installable everywhere; swap for a
-            // real upload key before publishing to an app store (same as CleanVoice).
-            signingConfig signingConfigs.debug
+            // Real upload key when keystore.properties exists; debug key otherwise
+            // (installable test builds, same convention as CleanVoice).
+            signingConfig hasReleaseKey ? signingConfigs.release : signingConfigs.debug
         }
     }
 

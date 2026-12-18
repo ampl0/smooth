@@ -240,7 +240,8 @@ public final class CompressService extends Service {
         e.origPath = cand.path;
         e.newPath = newPath;
         e.name = cand.name;
-        e.plan = plan.summary + (replacedOriginal ? " · replaced" : " · original kept");
+        e.plan = plan.summary + (res.audioReencoded ? " · audio re-encoded" : "")
+                + (replacedOriginal ? " · replaced" : " · original kept");
         ledger.add(e);
         return Math.max(0, cand.size - newSize);
     }
@@ -359,6 +360,11 @@ public final class CompressService extends Service {
         open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(this, 7, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Intent hist = new Intent(this, MainActivity.class);
+        hist.putExtra("tab", "history");
+        hist.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent hpi = PendingIntent.getActivity(this, 8, hist,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = Build.VERSION.SDK_INT >= 26
                 ? new Notification.Builder(this, CHANNEL)
                 : new Notification.Builder(this);
@@ -367,7 +373,9 @@ public final class CompressService extends Service {
                 .setContentText(text)
                 .setOngoing(ongoing)
                 .setContentIntent(pi)
-                .setOnlyAlertOnce(true);
+                .setOnlyAlertOnce(true)
+                .addAction(new Notification.Action.Builder(
+                        android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_history), "History", hpi).build());
         if (ongoing) b.setProgress(100, percent, percent <= 0);
         return b.build();
     }

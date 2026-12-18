@@ -93,6 +93,8 @@ public final class MainActivity extends Activity {
     // multi-select (long-press a waiting row to enter selection mode)
     private boolean selectMode = false;
     private final Set<String> selectedKeys = new HashSet<>();
+    // waiting-list sort: 0 size, 1 newest, 2 name
+    private volatile int sortMode = 0;
 
     private FrameLayout contentFrame;
     private LinearLayout tabBar;
@@ -122,7 +124,9 @@ public final class MainActivity extends Activity {
         seedFirstRun();
         buildShell();
         showTab(Tab.HOME);
+        if ("history".equals(getIntent().getStringExtra("tab"))) showTab(Tab.HISTORY);
         main.post(ticker);
+        try { WatchJobService.schedule(this); } catch (Exception ignored) {}
         handleShareIntent(getIntent());
         if (prefs.autoScan()) scanAsync(false);
     }
@@ -136,6 +140,7 @@ public final class MainActivity extends Activity {
         super.onNewIntent(i);
         setIntent(i);
         handleShareIntent(i);
+        if (i != null && "history".equals(i.getStringExtra("tab"))) showTab(Tab.HISTORY);
     }
 
     private File watchDir() {
@@ -570,6 +575,31 @@ public final class MainActivity extends Activity {
             p.addView(selHint);
         }
 
+        if (candidates.size() > 1) {
+            LinearLayout sortRow = new LinearLayout(this);
+            sortRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams srLp = matchWrap(); srLp.topMargin = dp(10);
+            sortRow.setLayoutParams(srLp);
+            String[] sortLabels = {"Size", "Newest", "Name"};
+            for (int i = 0; i < sortLabels.length; i++) {
+                final int mode = i;
+                boolean sel = sortMode == mode;
+                TextView sc = chip(sel ? "✓ " + sortLabels[i] : sortLabels[i],
+                        sel ? Color.WHITE : ACCENT_DARK, sel ? ACCENT : CHIP_BG);
+                LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                scLp.rightMargin = dp(8);
+                sc.setLayoutParams(scLp);
+                sc.setClickable(true);
+                sc.setOnClickListener(v -> {
+                    sortMode = mode;
+                    sortCandidatesList(candidates);
+                    rebuildCurrent();
+                });
+                sortRow.addView(sc);
+            }
+            p.addView(sortRow);
+        }
+
         if (folders.isEmpty()) {
             LinearLayout c = card();
             c.addView(iconTile(R.drawable.ic_folder));
@@ -619,6 +649,15 @@ public final class MainActivity extends Activity {
     }
 
     private String candKey(ScanEngine.Candidate c) { return c.path + "|" + c.size; }
+
+    private void sortCandidatesList(List<ScanEngine.Candidate> list) {
+        final int m = sortMode;
+        java.util.Collections.sort(list, (a, b) -> {
+            if (m == 1) return Long.compare(b.lastModified, a.lastModified);
+            if (m == 2) return a.name.compareToIgnoreCase(b.name);
+            return Long.compare(b.size, a.size);
+        });
+    }
 
     private void toggleSelected(ScanEngine.Candidate c) {
         String k = candKey(c);
@@ -1293,6 +1332,8 @@ public final class MainActivity extends Activity {
                 prefs.autoScan(), on -> prefs.setAutoScan(on)));
         after.addView(switchRow("Only while charging", "Background jobs wait until the phone is plugged in",
                 prefs.chargingOnly(), on -> prefs.setChargingOnly(on)));
+        after.addView(switchRow("Auto-shrink new finds", "When the background watch notices new large videos, compress them instead of only notifying",
+                prefs.autoShrinkNew(), on -> prefs.setAutoShrinkNew(on)));
         p.addView(after);
 
         LinearLayout battery = card();
@@ -1325,6 +1366,28 @@ public final class MainActivity extends Activity {
         });
         fpsRow.addView(fpsChip);
         battery.addView(fpsRow);
+        // output codec cycle chip
+        LinearLayout codecRow = new LinearLayout(this);
+        codecRow.setOrientation(LinearLayout.HORIZONTAL);
+        codecRow.setGravity(Gravity.CENTER_VERTICAL);
+        codecRow.setPadding(0, dp(10), 0, dp(2));
+        LinearLayout codecCol = new LinearLayout(this);
+        codecCol.setOrientation(LinearLayout.VERTICAL);
+        codecCol.addView(text("Output codec", 15, false, INK));
+        TextView codecDesc = text("Auto picks HEVC only with a hardware encoder; H.264 plays everywhere", 12.5f, false, MUTED);
+        LinearLayout.LayoutParams cdLp = matchWrap(); cdLp.topMargin = dp(1);
+        codecCol.addView(codecDesc, cdLp);
+        codecRow.addView(codecCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final String[] codecLabels = {"Auto", "H.264", "HEVC"};
+        final TextView codecChip = chip("Codec: " + codecLabels[prefs.outputCodec()], ACCENT_DARK, CHIP_BG);
+        codecChip.setClickable(true);
+        codecChip.setOnClickListener(v -> {
+            int next = (prefs.outputCodec() + 1) % 3;
+            prefs.setOutputCodec(next);
+            codecChip.setText("Codec: " + codecLabels[next]);
+        });
+        codecRow.addView(codecChip);
+        battery.addView(codecRow);
         p.addView(battery);
 
         LinearLayout access = card();
@@ -1358,7 +1421,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout about = card();
         about.addView(text("About Smooth", 16, true, INK));
-        TextView ab = text("Version 1.1.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
+        TextView ab = text("Version 1.2.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
                 13.5f, false, MUTED);
         LinearLayout.LayoutParams abLp = matchWrap(); abLp.topMargin = dp(4);
         about.addView(ab, abLp);
@@ -1825,7 +1888,7 @@ public final class MainActivity extends Activity {
             for (ScanEngine.Candidate c : keep) {
                 if (!SafFolders.isSafPath(c.path)) ScanEngine.probeCandidate(c);
             }
-            java.util.Collections.sort(keep, (a, b) -> Long.compare(b.size, a.size));
+            sortCandidatesList(keep);
             candidates.clear();
             candidates.addAll(keep);
             prefs.setLastScanAt(System.currentTimeMillis());

@@ -64,10 +64,10 @@ Checksums are in the release's `SHA256SUMS.txt`. Install the APK, open
   jobs are sequential and frame-by-frame, never whole-file in RAM.
 - Requires Android 8.0+ (API 26). Test APKs are signed with the Android
   debug key so they install anywhere; use your own upload key for a store.
-- Honest limit (v1): non-AAC audio tracks are dropped rather than
-  re-encoded; HEVC sources are decoded and re-encoded to H.264, so very
-  large 4K HEVC may take a while. Rotation metadata is preserved as an
-  orientation hint in the output.
+- Audio: AAC is copied losslessly; other codecs (Opus, PCM, AC3…) are
+  re-encoded to AAC instead of being dropped (v1.2.0). Output codec is
+  Auto/H.264/HEVC — Auto picks HEVC only with a hardware encoder.
+  Rotation metadata is preserved as an orientation hint in the output.
 
 ## Build from source
 

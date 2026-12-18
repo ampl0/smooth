@@ -60,6 +60,42 @@ public final class SmoothPrefs {
     public boolean pauseWhenHot() { return sp.getBoolean("pause_hot", true); }
     public void setPauseWhenHot(boolean v) { sp.edit().putBoolean("pause_hot", v).apply(); }
 
+    /** 0 = Auto (HEVC only with a hardware encoder), 1 = H.264 always, 2 = HEVC preferred. */
+    public int outputCodec() { return sp.getInt("output_codec", 0); }
+    public void setOutputCodec(int v) { sp.edit().putInt("output_codec", v).apply(); }
+
+    /** WatchJobService: compress newly found large videos instead of only notifying. */
+    public boolean autoShrinkNew() { return sp.getBoolean("auto_shrink_new", false); }
+    public void setAutoShrinkNew(boolean v) { sp.edit().putBoolean("auto_shrink_new", v).apply(); }
+
+    private static String cachedAutoMime;
+
+    /** Resolve the output encoder mime from the setting + device capabilities (cached). */
+    public String resolveOutputMime() {
+        int want = outputCodec();
+        if (want == 1) return "video/avc";
+        boolean hevc = hasHardwareHevcEncoder();
+        if (want == 2) return hevc ? "video/hevc" : "video/avc";
+        return hevc ? "video/hevc" : "video/avc"; // Auto
+    }
+
+    static boolean hasHardwareHevcEncoder() {
+        if (cachedAutoMime != null) return "video/hevc".equals(cachedAutoMime);
+        boolean ok = false;
+        try {
+            android.media.MediaCodecList list = new android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS);
+            for (android.media.MediaCodecInfo ci : list.getCodecInfos()) {
+                if (!ci.isEncoder()) continue;
+                boolean isHevc = false;
+                for (String t : ci.getSupportedTypes()) if ("video/hevc".equals(t)) { isHevc = true; break; }
+                if (!isHevc) continue;
+                if (android.os.Build.VERSION.SDK_INT >= 29 && ci.isHardwareAccelerated()) { ok = true; break; }
+            }
+        } catch (Exception ignored) {}
+        cachedAutoMime = ok ? "video/hevc" : "video/avc";
+        return ok;
+    }
+
     public boolean notifAsked() { return sp.getBoolean("notif_asked", false); }
     public void setNotifAsked(boolean v) { sp.edit().putBoolean("notif_asked", v).apply(); }
 
@@ -72,6 +108,8 @@ public final class SmoothPrefs {
     private CompressPlanner.Plan decorate(CompressPlanner.Plan p) {
         p.fpsCap = fpsCap();
         p.gentle = gentle();
+        p.outputMime = resolveOutputMime();
+        if ("video/hevc".equals(p.outputMime)) p.summary = p.summary + " · HEVC";
         return p;
     }
 

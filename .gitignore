@@ -12,3 +12,8 @@ captures/
 
 # Generated host-test fixtures (tools/make_fixtures.sh)
 tools/host-test/fixtures/
+
+# Release signing (never commit)
+keystore.properties
+*.jks
+*.keystore

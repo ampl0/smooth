@@ -1,0 +1,13 @@
+Smooth finds the large videos in the folders you choose — Instagram downloads, camera exports, screen recordings — and shrinks them in the background with Android's built-in MediaCodec. No account, no uploads, no internet: the app has no INTERNET permission and everything runs on your phone.
+
+How it works:
+- Watch folders you pick (Download/Movies presets or any folder via the system picker, SD cards included).
+- Large videos appear with a probe (size, duration, dimensions) and an estimated result before you commit.
+- Compress runs in the background with live progress. By default the shrunk file replaces the original in place; keep-original mode writes a "_smooth" copy instead.
+- A permanent History ledger remembers every compression, failure and skip — including files you later delete from History (they stay as tombstone entries).
+
+Presets: Balanced, Smaller, explicit 480p/720p/1080p caps, percentage of original, target file size, and near-lossless (original resolution, constant-quality encode when supported). AAC audio is copied losslessly; other audio is re-encoded to AAC instead of being dropped.
+
+Battery & heat respectful: Gentle mode (lowest encoder complexity, earlier thermal pause, stops under 15% battery unplugged), pause-when-hot, only-while-charging, frame-rate cap, and an optional background watch that notices new downloads and can auto-shrink them.
+
+Requires Android 8.0+. Built with pure Java + Android Views, zero dependencies.

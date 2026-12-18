@@ -24,6 +24,8 @@ public final class CompressPlanner {
         public long estOutBytes;   // estimated output size
         public boolean willShrink; // estimate says smaller than the source
         public boolean preferCq;   // LOSSLESS: constant-quality encode when supported
+        public boolean preferVbr;  // BALANCED/SMALLER/RES_*: variable bitrate with plan bitrate as ceiling
+        public String outputMime = "video/avc"; // set from settings by SmoothPrefs (Auto may pick HEVC)
         public int fpsCap;         // 0 = original frame rate; set from settings by SmoothPrefs
         public boolean gentle;     // battery/heat-friendly encoder settings; set by SmoothPrefs
         public String summary = "";
@@ -106,6 +108,8 @@ public final class CompressPlanner {
         }
         p.willShrink = p.estOutBytes > 0 && size > 0 ? p.estOutBytes < size * 0.98 : true;
         p.preferCq = mode == Mode.LOSSLESS;
+        p.preferVbr = mode == Mode.BALANCED || mode == Mode.SMALLER
+                || mode == Mode.RES_480 || mode == Mode.RES_720 || mode == Mode.RES_1080;
         p.summary = summary(p, mode);
         return p;
     }
