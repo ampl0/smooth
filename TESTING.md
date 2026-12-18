@@ -155,7 +155,12 @@ Guest (final v1.0.1 APK, fresh prefix):
   headless-unprovable, same limit as CleanVoice's share sheet).
   Storage guard + thermal pause: code paths reviewed; guard fires as a
   FAILED ledger entry with free-space numbers (device-verifiable only).
-Evidence: test-evidence/guest-v101-{home,folders,history-detail}.png
+  UI polish pass (same build): magnifier scan icon, duration badge on
+  candidate thumbs, thumbnails on History rows, tab count badges
+  (Home=pending, History=compressed — screenshot-verified), empty-state
+  icon tiles, contentDescriptions on icon buttons.
+Evidence: test-evidence/guest-v101-{home,folders,history-detail}.png,
+          test-evidence/ui-{home,history}.png
 ```
 
 ## Layer 4: real device (not done here)

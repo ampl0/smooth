@@ -281,7 +281,26 @@ public final class MainActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageResource(icons[i]);
             iv.setColorFilter(sel ? ACCENT : MUTED, PorterDuff.Mode.SRC_IN);
-            item.addView(iv, new LinearLayout.LayoutParams(dp(24), dp(24)));
+            FrameLayout iconBox = new FrameLayout(this);
+            iconBox.addView(iv, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+            int badge = 0;
+            if (t == Tab.HOME) badge = candidates.size();
+            else if (t == Tab.HISTORY && ledger != null) { try { ledger.load(); badge = ledger.count(Ledger.Status.COMPRESSED); } catch (Exception ignored) {} }
+            if (badge > 0) {
+                TextView bd = text(badge > 99 ? "99+" : String.valueOf(badge), 9, true, Color.WHITE);
+                bd.setGravity(Gravity.CENTER);
+                GradientDrawable bgd = new GradientDrawable();
+                bgd.setShape(GradientDrawable.OVAL);
+                bgd.setColor(sel ? ACCENT_DARK : RED);
+                bd.setBackground(bgd);
+                bd.setPadding(dp(4), dp(1), dp(4), dp(2));
+                bd.setMinWidth(dp(18));
+                FrameLayout.LayoutParams bLp = new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, dp(18), Gravity.TOP | Gravity.END);
+                iconBox.addView(bd, bLp);
+            }
+            item.addView(iconBox, new LinearLayout.LayoutParams(dp(36), dp(26)));
+            item.setContentDescription(labels[i]);
             TextView tv = text(labels[i], 11, sel, sel ? ACCENT : MUTED);
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             tlp.topMargin = dp(2);
@@ -431,6 +450,23 @@ public final class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ HOME
 
+    /** Rounded icon tile used at the top of empty-state cards. */
+    private FrameLayout iconTile(int iconRes) {
+        FrameLayout tile = new FrameLayout(this);
+        GradientDrawable gd = new GradientDrawable();
+        gd.setCornerRadius(dp(14));
+        gd.setColor(CHIP_BG);
+        tile.setBackground(gd);
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(iconRes);
+        iv.setColorFilter(ACCENT, PorterDuff.Mode.SRC_IN);
+        tile.addView(iv, new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(48), dp(48));
+        lp.bottomMargin = dp(10);
+        tile.setLayoutParams(lp);
+        return tile;
+    }
+
     private LinearLayout buildHome() {
         LinearLayout p = pageRoot();
         List<FolderEntry> folders = prefs.folders();
@@ -476,7 +512,7 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams ctaLp = matchWrap();
         ctaLp.topMargin = dp(16);
         ctaRow.setLayoutParams(ctaLp);
-        LinearLayout scanBtn = pillButton(scanning ? "Scanning…" : "Scan now", R.drawable.ic_scan, true);
+        LinearLayout scanBtn = pillButton(scanning ? "Scanning…" : "Scan now", R.drawable.ic_search, true);
         scanBtn.setOnClickListener(v -> scanAsync(true));
         LinearLayout.LayoutParams s1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         s1.rightMargin = dp(10);
@@ -499,6 +535,7 @@ public final class MainActivity extends Activity {
 
         if (folders.isEmpty()) {
             LinearLayout c = card();
+            c.addView(iconTile(R.drawable.ic_folder));
             c.addView(text("No folders yet", 16, true, INK));
             TextView body = text("Point Smooth at the folders where your big downloads land — Download, or any folder via the system picker.", 13.5f, false, MUTED);
             LinearLayout.LayoutParams bLp = matchWrap(); bLp.topMargin = dp(6);
@@ -511,6 +548,7 @@ public final class MainActivity extends Activity {
             p.addView(c);
         } else if (candidates.isEmpty()) {
             LinearLayout c = card();
+            c.addView(iconTile(R.drawable.ic_shrink));
             c.addView(text("All tidy", 16, true, INK));
             TextView body = text(scanning ? "Scanning your folders…" : "No videos over " + prefs.minSizeMb() + " MB are waiting. New downloads will show up here after a scan.",
                     13.5f, false, MUTED);
@@ -566,6 +604,19 @@ public final class MainActivity extends Activity {
         thumbImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
         thumbImg.setVisibility(View.GONE);
         thumb.addView(thumbImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (c.probe != null && c.probe.durationMs > 0) {
+            TextView durBadge = text(CompressPlanner.Fmt.duration(c.probe.durationMs), 9, true, Color.WHITE);
+            GradientDrawable dbg = new GradientDrawable();
+            dbg.setCornerRadius(dp(8));
+            dbg.setColor(Color.argb(170, 0, 0, 0));
+            durBadge.setBackground(dbg);
+            durBadge.setPadding(dp(6), dp(2), dp(6), dp(3));
+            FrameLayout.LayoutParams dbLp = new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+            dbLp.bottomMargin = dp(4);
+            dbLp.rightMargin = dp(4);
+            thumb.addView(durBadge, dbLp);
+        }
         LinearLayout.LayoutParams thLp = new LinearLayout.LayoutParams(dp(52), dp(52));
         thLp.rightMargin = dp(12);
         row.addView(thumb, thLp);
@@ -603,6 +654,7 @@ public final class MainActivity extends Activity {
         sh.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
         qb.addView(sh, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
         qb.setClickable(true);
+        qb.setContentDescription("Compress " + c.name);
         qb.setOnClickListener(v -> confirmCompressOne(c));
         LinearLayout.LayoutParams qbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
         qbLp.leftMargin = dp(8);
@@ -621,24 +673,28 @@ public final class MainActivity extends Activity {
             });
 
     private void loadThumb(final ScanEngine.Candidate c, final ImageView target, final ImageView playIcon) {
-        final String key = c.path + "|" + c.size + "|" + c.lastModified;
+        loadThumbPath(c.path, c.size, c.lastModified, target, playIcon);
+    }
+
+    private void loadThumbPath(final String path, long size, long mtime, final ImageView target, final ImageView playIcon) {
+        final String key = path + "|" + size + "|" + mtime;
         Bitmap hit = thumbMem.get(key);
         if (hit != null) {
             target.setImageBitmap(hit);
             target.setVisibility(View.VISIBLE);
-            playIcon.setVisibility(View.GONE);
+            if (playIcon != null) playIcon.setVisibility(View.GONE);
             return;
         }
         THUMB_BG.execute(() -> {
             Bitmap bmp = decodeThumbDisk(key);
-            if (bmp == null) bmp = generateThumb(c, key);
+            if (bmp == null) bmp = generateThumbPath(path, key);
             if (bmp != null) thumbMem.put(key, bmp);
             final Bitmap show = bmp;
             runOnUiThread(() -> {
                 if (show != null && target.isAttachedToWindow()) {
                     target.setImageBitmap(show);
                     target.setVisibility(View.VISIBLE);
-                    playIcon.setVisibility(View.GONE);
+                    if (playIcon != null) playIcon.setVisibility(View.GONE);
                 }
             });
         });
@@ -660,17 +716,17 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private Bitmap generateThumb(ScanEngine.Candidate c, String key) {
+    private Bitmap generateThumbPath(String path, String key) {
         MediaMetadataRetriever mmr = new MediaMetadataRetriever();
         ParcelFileDescriptor pfd = null;
         try {
-            if (SafFolders.isSafPath(c.path)) {
+            if (SafFolders.isSafPath(path)) {
                 pfd = getContentResolver().openFileDescriptor(
-                        Uri.parse(SafFolders.docUriOf(c.path)), "r");
+                        Uri.parse(SafFolders.docUriOf(path)), "r");
                 if (pfd == null) return null;
                 mmr.setDataSource(pfd.getFileDescriptor());
             } else {
-                mmr.setDataSource(c.path);
+                mmr.setDataSource(path);
             }
             Bitmap frame = null;
             try { frame = mmr.getFrameAtTime(1_000_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC); } catch (Exception ignored) {}
@@ -804,6 +860,7 @@ public final class MainActivity extends Activity {
             dv.setColorFilter(RED, PorterDuff.Mode.SRC_IN);
             del.addView(dv, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
             del.setClickable(true);
+            del.setContentDescription("Stop watching " + f.label);
             del.setOnClickListener(v -> confirmRemoveFolder(f));
             LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(44), dp(44));
             row.addView(del, dLp);
@@ -981,6 +1038,7 @@ public final class MainActivity extends Activity {
         sectionHead(p, "History", shownList.size() + " shown");
         if (shownList.isEmpty()) {
             LinearLayout c = card();
+            c.addView(iconTile(R.drawable.ic_history));
             c.addView(text("Nothing here yet", 15, true, INK));
             TextView t = text("Compressed, failed, skipped and deleted videos are remembered here — even after the file itself is gone.",
                     13.5f, false, MUTED);
@@ -1005,6 +1063,25 @@ public final class MainActivity extends Activity {
         row.setLayoutParams(rp);
         row.setClickable(true);
 
+        // thumbnail (result file for compressed/deleted, original otherwise; gradient fallback)
+        FrameLayout hthumb = new FrameLayout(this);
+        hthumb.setBackgroundResource(R.drawable.bg_thumb);
+        ImageView hplay = new ImageView(this);
+        hplay.setImageResource(R.drawable.ic_play);
+        hplay.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        hthumb.addView(hplay, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+        final ImageView hthumbImg = new ImageView(this);
+        hthumbImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        hthumbImg.setVisibility(View.GONE);
+        hthumb.addView(hthumbImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout.LayoutParams htLp = new LinearLayout.LayoutParams(dp(52), dp(52));
+        htLp.rightMargin = dp(12);
+        row.addView(hthumb, htLp);
+        String thumbPath = (e.status == Ledger.Status.COMPRESSED || e.status == Ledger.Status.DELETED) && !e.newPath.isEmpty()
+                ? e.newPath : e.origPath;
+        long thumbSize = e.newSize > 0 ? e.newSize : e.origSize;
+        if (thumbPath != null && !thumbPath.isEmpty()) loadThumbPath(thumbPath, thumbSize, e.createdAt, hthumbImg, hplay);
+
         LinearLayout mid = new LinearLayout(this);
         mid.setOrientation(LinearLayout.VERTICAL);
         TextView name = text(e.name, 14.5f, true, INK);
@@ -1015,7 +1092,7 @@ public final class MainActivity extends Activity {
         switch (e.status) {
             case COMPRESSED:
                 line2 = CompressPlanner.Fmt.size(e.origSize) + " → " + CompressPlanner.Fmt.size(e.newSize)
-                        + " · saved " + CompressPlanner.Fmt.size(e.savedBytes());
+                        + " · −" + CompressPlanner.Fmt.size(e.savedBytes());
                 break;
             case DELETED:
                 line2 = "Deleted " + (e.newSize > 0 ? CompressPlanner.Fmt.size(e.newSize) : CompressPlanner.Fmt.size(e.origSize)) + " · remembered";
@@ -1029,6 +1106,8 @@ public final class MainActivity extends Activity {
                 break;
         }
         TextView l2 = text(line2, 12.5f, false, MUTED);
+        l2.setSingleLine(true);
+        l2.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams l2Lp = matchWrap(); l2Lp.topMargin = dp(2);
         mid.addView(l2, l2Lp);
         TextView l3 = text(fmtDateFull(e.createdAt) + (e.plan.isEmpty() ? "" : " · " + e.plan), 11.5f, false, MUTED);
@@ -1576,6 +1655,7 @@ public final class MainActivity extends Activity {
             scanning = false;
             runOnUiThread(() -> {
                 rebuildCurrent();
+                rebuildTabBar();
                 if (announce) toast(keep.isEmpty() ? "Scan done — nothing large waiting" : "Scan done — " + keep.size() + " waiting");
             });
         }).start();
