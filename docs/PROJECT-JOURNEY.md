@@ -281,3 +281,120 @@ exercised, not just coded.
   MediaStore `ContentObserver` for truly automatic scans, charge/wifi
   smart scheduling, store listing assets from `docs/promo/`, upload-key
   signing.
+
+## 12. v1.3.0 — named presets, dropdowns, and a History you can experiment with
+
+After v1.2.0 the asks came in two waves: a design wave (use the provided
+artwork as the app logo, "custom codecs and codes and presets", dropdowns
+instead of tap-to-cycle for folders, "more options while tap on folder",
+refresh the README, and stop attaching screenshots to releases) and a bug
+wave from actually using the app:
+
+1. "can't recompress videos existing in history — to test some presets I
+   have to tap *forget entry* one by one";
+2. "able to set compression mode for each video listed waiting";
+3. "'encoder produced no frames' on every compression, no output after
+   the process ends (shows progress)".
+
+### 12.1 The logo
+
+The supplied artwork is a 640×861 RGB image. Android wants two things: a
+legacy square icon and an adaptive icon with separate background and
+foreground layers. The foreground PNG was rendered at 432×432 with the
+subject centred inside the 66% safe zone, the background is a flat
+`#FCF4EB` (`drawable/ic_launcher_bg.xml`), and legacy `mipmap-*/ic_launcher(.round).png`
+were generated per density. `mipmap-anydpi-v26/ic_launcher.xml` was
+rewritten to reference the new layers, and the manifest gained
+`android:roundIcon`. The guest screenshot of the header confirmed the
+icon renders before any release work.
+
+### 12.2 Presets as data, not as modes
+
+v1.0–v1.2 modelled a shrink mode as an enum (`BALANCED`, `RES_720`, …).
+Named presets don't fit an enum: users create them at runtime, name them,
+and expect them to appear in lists. So the model became:
+
+- `CustomPreset` — name, resolution cap (0 = original), video bitrate
+  (0 = auto), codec (auto/H.264/HEVC), frame-rate cap. Serialized as
+  compact JSON (`{"n":"720","cl":1280,"br":2000,"co":1,"f":30}`).
+- `SmoothPrefs` — `presets()` list, `activePresetName()`, and the key
+  `PRESET:<name>` as a *mode string*. Every existing mode consumer keeps
+  working: a folder's `m` value, a per-video override, and the global
+  mode all accept the same string.
+- `CompressPlanner.Mode.CUSTOM` plus a preset overload — the enum entry
+  says "use a preset"; the preset object supplies the numbers.
+- `SmoothPrefs.planForCandidate()` resolves precedence **per-video
+  override → folder mode → global mode**, then maps `PRESET:<name>` to
+  the saved preset (falling back to a safe auto-bitrate plan if the
+  preset was deleted).
+
+That single prefix is why one dropdown implementation can offer *Global,
+eight built-ins, and every saved preset* everywhere: `modeDropdownItems()`
+returns labels (`◆ 720`), `modeDropdownIndex()` maps a mode string back to
+a list position (index ≥ 9 → presets), and `modeDropdownValue()` maps a
+position back to a mode string. No per-screen special cases.
+
+### 12.3 Dropdowns, and a menu on the folder row
+
+Tap-to-cycle was fine with four modes and hostile with twelve. The folder
+row's Mode chip became an inline `Spinner`, the per-video Mode row became
+a `Spinner` (new: a waiting video can now carry its own mode), and the
+Settings codec/FPS chips became dropdowns too. The folder row itself got
+an options menu — *Compress all here*, *Rescan this folder*, *Change
+shrink mode…*, *Stop watching…* — so the row tap does the "more options"
+job while the inline dropdown stays one tap away.
+
+### 12.4 History: experiment, then reset
+
+Two additions, both tiny in code and large in workflow:
+
+- `Ledger.forgetShrinkResults()` drops every non-`DELETED` entry and keeps
+  tombstones (a deleted file must stay deleted), returning the count.
+- History header: **Forget & re-offer all (N) — test presets**; entry
+  dialog: **Re-shrink with current preset…** (forget just this entry and
+  rescan, so the file is offered again).
+
+So the loop "try preset A on the queue → forget all → try preset B" is
+two taps, and a single stubborn file can be retried without touching the
+rest.
+
+### 12.5 The "encoder produced no frames" hunt
+
+The report was precise: progress runs, then nothing, on every attempt.
+Reading the pipeline against the guest spike notes found three ways to
+reach that state, and all three were addressed:
+
+- **No idle bound.** `dequeueOutputBuffer` on a decoder that never emits
+  (or an encoder that never accepts) could spin forever. Now the decoder
+  loop has an idle guard that gives up cleanly and falls through to the
+  flush path.
+- **Unbounded flush.** The end-of-stream flush loop could wait forever
+  for an EOS that a broken encoder never sends. It now has a 90 s
+  deadline and logs frames-encoded when it expires.
+- **One encoder config, no fallback.** Some encoders reject VBR/CQ
+  configuration and then produce zero frames. `transcode()` now catches
+  exactly `"encoder produced no frames"`, logs it, and retries **once**
+  with `plainEncoder=true` (baseline CBR, no profile/level extras). Any
+  other exception propagates unchanged — no silent retry loops.
+
+`framesEncoded == 0` still raises the same honest error if the retry also
+fails, so the ledger records a real failure instead of a stuck progress
+bar. This is code-review + compile verified; the guest cannot reach the
+encoder (its extractor service is absent), so the fix is a real-device
+claim and is stated as such in `TESTING.md`.
+
+### 12.6 Verification and release shape
+
+Host tests grew from 32 to 38 checks (preset labels, explicit bitrate,
+original-res auto VBR, missing-preset fallback, `PRESET:` resolution).
+The guest pass exercised the preset editor, the saved-preset row, the
+per-video `◆ 720` label, the folder `◆ 720` dropdown, the folder row
+menu, the History batch action and the re-shrink dialog — screenshots in
+`docs/SCREENSHOTS.md`. Two guest limits were re-confirmed and are
+documented rather than papered over: the guest IME remaps synthetic text
+input, and a Spinner inside an `AlertDialog` dismisses the dialog instead
+of opening its popup.
+
+Release v1.3.0 ships **APKs + `SHA256SUMS.txt` only**. Screenshots moved
+to `docs/SCREENSHOTS.md` in the repo, which keeps release pages small and
+the evidence versioned with the code.

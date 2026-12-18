@@ -166,14 +166,18 @@ public final class Transcoder {
      * complexity. Failures fall back through plain-bitrate tries, and HEVC
      * falls back to H.264 before giving up.
      */
-    private MediaCodec configureEncoder(int dstW, int dstH, int fps, CompressPlanner.Plan plan) throws Exception {
+    private MediaCodec configureEncoder(int dstW, int dstH, int fps, CompressPlanner.Plan plan, boolean plain) throws Exception {
         String wantMime = plan.outputMime == null || plan.outputMime.isEmpty() ? "video/avc" : plan.outputMime;
         String[] tries = "video/hevc".equals(wantMime)
                 ? new String[]{"video/hevc", "video/hevc", "video/avc"}
                 : new String[]{"video/avc", "video/avc"};
         for (int attempt = 0; attempt < tries.length; attempt++) {
             String encMime = tries[attempt];
-            boolean extras = attempt == 0;
+            // In plain mode we skip CQ/VBR/quality/complexity extras and use a
+            // strict CBR bitrate only - the fallback used when a first pass
+            // configured fine but produced no output (some device encoders
+            // mis-handle the flexible/extras combination).
+            boolean extras = attempt == 0 && !plain;
             MediaCodec e = MediaCodec.createEncoderByType(encMime);
             MediaFormat efmt = MediaFormat.createVideoFormat(encMime, dstW, dstH);
             efmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
@@ -437,6 +441,20 @@ public final class Transcoder {
     }
 
     public Result transcode(File in, File out, CompressPlanner.Plan plan) throws Exception {
+        try {
+            return transcodeOnce(in, out, plan, false);
+        } catch (IOException e) {
+            // If the encoder configured but produced zero muxed frames, retry
+            // once with the conservative plain-CBR config. Some device encoders
+            // (and unusual colour-format/tuning combinations) silently never
+            // emit output on the first, "richer" configuration.
+            if (e.getMessage() == null || !e.getMessage().contains("encoder produced no frames")) throw e;
+        }
+        log("no frames on first pass - retrying with plain-CBR encoder config");
+        return transcodeOnce(in, out, plan, true); // exactly one fallback pass
+    }
+
+    private Result transcodeOnce(File in, File out, CompressPlanner.Plan plan, boolean plainEncoder) throws Exception {
         if (out.exists()) out.delete();
         MediaExtractor exV = new MediaExtractor();
         MediaCodec dec = null;
@@ -536,7 +554,7 @@ public final class Transcoder {
             dec.configure(vfmt, null, null, 0);
             dec.start();
 
-            enc = configureEncoder(dstW, dstH, outFps, plan);
+            enc = configureEncoder(dstW, dstH, outFps, plan, plainEncoder);
 
             File muxTarget = videoTmp != null ? videoTmp : out;
             muxer = new MediaMuxer(muxTarget.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
@@ -549,6 +567,7 @@ public final class Transcoder {
 
             MediaCodec.BufferInfo bi = new MediaCodec.BufferInfo();
             int framesDecoded = 0;
+            int decIdle = 0;
             boolean decInEos = false, decFinished = false;
             int guard = 0;
             long lastProgressPts = -1;
@@ -575,8 +594,15 @@ public final class Transcoder {
                 int oi = dec.dequeueOutputBuffer(bi, 5000);
                 if (oi == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (decInEos && framesDecoded > 0) break;
+                    // Hard cap on consecutive empty dequeues so a never-emitting
+                    // decoder fails fast and clearly instead of hanging forever.
+                    if (++decIdle > 120) {
+                        if (framesDecoded == 0) throw new IOException("decoder produced no video frames");
+                        break;
+                    }
                     continue;
                 }
+                decIdle = 0;
                 if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || oi < 0) continue;
 
                 boolean eosFrame = (bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
@@ -616,15 +642,21 @@ public final class Transcoder {
             long endPts = durationUs > 0 ? durationUs : lastProgressPts;
             if (muxStarted) pumpAudio(Long.MAX_VALUE);
             int ei = enc.dequeueInputBuffer(10000);
+            int eosWaits = 0;
             while (ei < 0) {
                 if (drainEncoder(3000)) break;
                 ei = enc.dequeueInputBuffer(3000);
                 checkCancel();
+                if (++eosWaits > 40) break; // give up cleanly; the flush below still drains
             }
             if (ei >= 0) enc.queueInputBuffer(ei, 0, 0, Math.max(0, endPts), MediaCodec.BUFFER_FLAG_END_OF_STREAM);
+            long flushDeadline = System.currentTimeMillis() + 90_000;
+            boolean flushed = false;
             for (int i = 0; i < 200; i++) {
-                if (drainEncoder(5000)) break;
+                if (System.currentTimeMillis() > flushDeadline) break;
+                if (drainEncoder(4000)) { flushed = true; break; }
             }
+            if (!flushed) log("encoder flush ended without EOS after 90s (frames=" + framesEncoded + ")");
             if (muxStarted) pumpAudio(Long.MAX_VALUE);
             if (muxStarted) {
                 try { muxer.stop(); } catch (Exception e) { log("muxer stop: " + e.getMessage()); }

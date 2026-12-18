@@ -14,7 +14,7 @@ package app.smooth;
  */
 public final class CompressPlanner {
 
-    public enum Mode { BALANCED, SMALLER, RES_480, RES_720, RES_1080, LOSSLESS, PERCENT, TARGET_SIZE }
+    public enum Mode { BALANCED, SMALLER, RES_480, RES_720, RES_1080, LOSSLESS, PERCENT, TARGET_SIZE, CUSTOM }
 
     public static final class Plan {
         public int width;          // output pixels (even numbers, pre-rotation storage dims)
@@ -36,6 +36,10 @@ public final class CompressPlanner {
     private static final int AUDIO_RESERVE_BPS = 128_000;
 
     public static Plan plan(VideoProbe probe, long fileSize, Mode mode, int percent, int targetMb) {
+        return plan(probe, fileSize, mode, percent, targetMb, null);
+    }
+
+    public static Plan plan(VideoProbe probe, long fileSize, Mode mode, int percent, int targetMb, CustomPreset preset) {
         long size = fileSize > 0 ? fileSize : (probe != null ? probe.fileSize : 0);
         int sw = probe != null ? probe.width : 0;
         int sh = probe != null ? probe.height : 0;
@@ -52,6 +56,14 @@ public final class CompressPlanner {
         double bitrateFactor;
         long bitrateMin, bitrateMax;
         switch (mode) {
+            case CUSTOM: {
+                // User preset: resolution cap and bitrate come from the preset.
+                if (preset != null && preset.capLong > 0) capLong = preset.capLong;
+                else capLong = Math.max(sw, sh); // original resolution
+                if (capLong <= 0) capLong = 1280; // unknown source fallback
+                bitrateFactor = 0.60; bitrateMin = 100_000; bitrateMax = 40_000_000;
+                break;
+            }
             case SMALLER:
                 capLong = 854; bitrateFactor = 0.35; bitrateMin = 250_000; bitrateMax = 1_200_000;
                 break;
@@ -83,7 +95,9 @@ public final class CompressPlanner {
         }
 
         long vBitrate;
-        if (targetBytes > 0 && durSec > 0) {
+        if (mode == Mode.CUSTOM && preset != null && preset.bitrateKbps > 0) {
+            vBitrate = preset.bitrateKbps * 1000L;
+        } else if (targetBytes > 0 && durSec > 0) {
             long totalBps = (long) (targetBytes * 8.0 / durSec);
             vBitrate = totalBps - AUDIO_RESERVE_BPS;
         } else if (bitrateFactor > 0 && srcBitrate > 0) {
@@ -108,9 +122,10 @@ public final class CompressPlanner {
         }
         p.willShrink = p.estOutBytes > 0 && size > 0 ? p.estOutBytes < size * 0.98 : true;
         p.preferCq = mode == Mode.LOSSLESS;
-        p.preferVbr = mode == Mode.BALANCED || mode == Mode.SMALLER
-                || mode == Mode.RES_480 || mode == Mode.RES_720 || mode == Mode.RES_1080;
-        p.summary = summary(p, mode);
+        p.preferVbr = (mode == Mode.BALANCED || mode == Mode.SMALLER
+                || mode == Mode.RES_480 || mode == Mode.RES_720 || mode == Mode.RES_1080)
+                || (mode == Mode.CUSTOM && (preset == null || preset.bitrateKbps <= 0));
+        p.summary = summary(p, mode, preset);
         return p;
     }
 
@@ -137,22 +152,41 @@ public final class CompressPlanner {
     }
 
     private static String summary(Plan p, Mode mode) {
+        return summary(p, mode, null);
+    }
+
+    private static String summary(Plan p, Mode mode, CustomPreset preset) {
         StringBuilder sb = new StringBuilder();
-        int longest = Math.max(p.width, p.height);
-        String tier;
-        if (longest <= 640) tier = "480p";
-        else if (longest <= 900) tier = "540p";
-        else if (longest <= 1300) tier = "720p";
-        else if (longest <= 2000) tier = "1080p";
-        else tier = "orig";
-        if (mode == Mode.LOSSLESS) sb.append("near-lossless");
-        else sb.append(longest > 0 ? tier : "auto");
+        if (mode == Mode.CUSTOM) {
+            if (preset != null && !preset.name.isEmpty()) sb.append(preset.name).append(" · ");
+            else sb.append("custom · ");
+            sb.append(capTier(p));
+        } else {
+            int longest = Math.max(p.width, p.height);
+            String tier;
+            if (longest <= 640) tier = "480p";
+            else if (longest <= 900) tier = "540p";
+            else if (longest <= 1300) tier = "720p";
+            else if (longest <= 2000) tier = "1080p";
+            else tier = "orig";
+            if (mode == Mode.LOSSLESS) sb.append("near-lossless");
+            else sb.append(longest > 0 ? tier : "auto");
+        }
         sb.append(" · ");
         long kbps = p.videoBitrate / 1000;
         if (kbps >= 1000) sb.append(String.format("%.1f Mbps", kbps / 1000.0));
         else sb.append(kbps).append(" kbps");
         if (p.estOutBytes > 0) sb.append(" · ~").append(Fmt.size(p.estOutBytes));
         return sb.toString();
+    }
+
+    private static String capTier(Plan p) {
+        int longest = Math.max(p.width, p.height);
+        if (longest <= 640) return "480p";
+        if (longest <= 900) return "540p";
+        if (longest <= 1300) return "720p";
+        if (longest <= 2000) return "1080p";
+        return "orig";
     }
 
     /** Tiny shared formatter (also used by the UI). Pure Java. */

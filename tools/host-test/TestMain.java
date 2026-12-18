@@ -170,6 +170,33 @@ public final class TestMain {
                     && unknown.videoBitrate > 0, unknown.width + "x" + unknown.height + " " + unknown.videoBitrate);
         }
 
+        // ---- CUSTOM named presets
+        CustomPreset cp720 = new CustomPreset("Reels 720", 1280, 1500, CustomPreset.CODEC_H264, 30);
+        CompressPlanner.Plan cp = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.CUSTOM, 50, 10, cp720);
+        check("plan custom cap+explicit bitrate",
+                Math.max(cp.width, cp.height) <= 1280 && cp.videoBitrate == 1_500_000
+                        && !cp.preferVbr && !cp.preferCq,
+                cp.width + "x" + cp.height + " br=" + cp.videoBitrate + " vbr=" + cp.preferVbr);
+        check("plan custom summary names preset", cp.summary.contains("Reels 720")
+                && !cp.summary.contains("near-lossless"), cp.summary);
+
+        CustomPreset cpOrig = new CustomPreset("Orig Auto", 0, 0, CustomPreset.CODEC_HEVC, 0);
+        CompressPlanner.Plan cpo = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.CUSTOM, 50, 10, cpOrig);
+        check("plan custom orig res + auto bitrate VBR",
+                cpo.width == 1280 && cpo.height == 720 && cpo.preferVbr && cpo.videoBitrate > 0,
+                cpo.width + "x" + cpo.height + " " + cpo.summary);
+
+        CompressPlanner.Plan cpn = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.CUSTOM, 50, 10, null);
+        check("plan custom no-preset fallback safe", cpn.width > 0 && cpn.height > 0 && cpn.videoBitrate > 0,
+                cpn.width + "x" + cpn.height + " " + cpn.videoBitrate);
+
+        check("preset labels specific", cp720.capLabel().equals("720p (1280px)")
+                && cp720.bitrateLabel().startsWith("1.5") && cp720.codecLabel().equals("H.264")
+                && cp720.fpsLabel().equals("30 fps"), cp720.describe());
+        check("preset labels auto", cpOrig.capLabel().equals("Original")
+                && cpOrig.bitrateLabel().equals("Auto (from source)") && cpOrig.codecLabel().equals("HEVC")
+                && cpOrig.fpsLabel().equals("Original"), cpOrig.describe());
+
         int[] fit = CompressPlanner.fitDims(1080, 1920, 1280);
         check("fitDims portrait 1080x1920 cap1280", fit[0] == 720 && fit[1] == 1280, fit[0] + "x" + fit[1]);
         int[] fitSmall = CompressPlanner.fitDims(320, 240, 1280);

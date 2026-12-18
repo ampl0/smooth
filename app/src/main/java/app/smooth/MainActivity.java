@@ -26,6 +26,8 @@ import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -33,6 +35,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -348,6 +351,9 @@ public final class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ helpers
 
+    // integer sink used by dropdowns and mode pickers
+    private interface IntSink { void apply(int v); }
+
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
 
     private TextView text(String s, float sp, boolean bold, int color) {
@@ -447,6 +453,28 @@ public final class MainActivity extends Activity {
     }
 
     private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
+
+    /**
+     * A compact framework Spinner (dropdown list) wired to a callback.
+     * The programmatic initial selection does NOT fire the callback; only
+     * real user picks do.
+     */
+    private Spinner drop(String[] items, int selection, final IntSink onPick) {
+        Spinner s = new Spinner(this);
+        ArrayAdapter<String> ad = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
+        ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        s.setAdapter(ad);
+        if (selection >= 0 && selection < items.length) s.setSelection(selection);
+        s.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            private boolean boot = true;
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View v, int pos, long id) {
+                if (boot) { boot = false; return; }
+                onPick.apply(pos);
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        return s;
+    }
 
     private String fmtDate(long ms) {
         if (ms <= 0) return "—";
@@ -739,6 +767,27 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams plLp = matchWrap(); plLp.topMargin = dp(2);
             mid.addView(pl, plLp);
         }
+        // per-video shrink mode: a dropdown list, independent of the global/folder mode
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams mrLp = matchWrap(); mrLp.topMargin = dp(4);
+        modeRow.setLayoutParams(mrLp);
+        TextView modeLab = text("Mode", 11, true, MUTED);
+        LinearLayout.LayoutParams mlLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mlLp.rightMargin = dp(6);
+        modeRow.addView(modeLab, mlLp);
+        final String cam = prefs.candidateMode(c.path, c.size);
+        int camIdx = (cam == null || cam.isEmpty()) ? 0 : modeDropdownIndex(cam);
+        final Spinner camDrop = drop(modeDropdownItems(), camIdx, pos -> {
+            prefs.setCandidateMode(c.path, c.size, modeDropdownValue(pos));
+            rebuildCurrent();
+        });
+        camDrop.setContentDescription("Shrink mode for " + c.name + ". Open the list to change it.");
+        LinearLayout.LayoutParams csLp = new LinearLayout.LayoutParams(dp(146), ViewGroup.LayoutParams.WRAP_CONTENT);
+        camDrop.setLayoutParams(csLp);
+        modeRow.addView(camDrop);
+        mid.addView(modeRow);
         row.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         // quick compress button
@@ -916,7 +965,7 @@ public final class MainActivity extends Activity {
         p.addView(intro);
 
         sectionHead(p, "Your folders", "");
-        TextView modeHint = text("Tap a folder's Mode chip to override the global shrink preset for that folder only.", 12.5f, false, MUTED);
+        TextView modeHint = text("Use a folder's Mode dropdown to override the global shrink preset for that folder only. Tap the folder row for more options.", 12.5f, false, MUTED);
         LinearLayout.LayoutParams mhLp = matchWrap(); mhLp.topMargin = dp(4);
         modeHint.setLayoutParams(mhLp);
         p.addView(modeHint);
@@ -966,33 +1015,25 @@ public final class MainActivity extends Activity {
             TextView mt = text(meta, 12, false, ACCENT);
             LinearLayout.LayoutParams mp = matchWrap(); mp.topMargin = dp(2);
             mid.addView(mt, mp);
-            // per-folder controls: mode override chip (cycles) + compress-all-in-folder chip
+            // per-folder controls: mode dropdown list + compress-all-in-folder chip
             LinearLayout chipsRow = new LinearLayout(this);
             chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+            chipsRow.setGravity(Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams crLp = matchWrap(); crLp.topMargin = dp(6);
             chipsRow.setLayoutParams(crLp);
-            final TextView modeChip = chip("Mode: " + folderModeLabel(f.mode), ACCENT_DARK, CHIP_BG);
-            LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mcLp.rightMargin = dp(8);
-            modeChip.setLayoutParams(mcLp);
-            modeChip.setClickable(true);
-            modeChip.setContentDescription("Shrink mode for " + f.label + ": " + folderModeLabel(f.mode) + ". Tap to change.");
-            modeChip.setOnClickListener(v -> cycleFolderMode(f));
-            chipsRow.addView(modeChip);
+            // mode dropdown (list, not tap-to-cycle)
+            final String[] modeItems = modeDropdownItems();
+            final Spinner modeSp = drop(modeItems, modeDropdownIndex(f.mode), pos -> setFolderMode(f, modeDropdownValue(pos)));
+            modeSp.setContentDescription("Shrink mode for " + f.label + ": " + folderModeLabel(f.mode) + ". Open the list to change it.");
+            LinearLayout.LayoutParams msLp = new LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.WRAP_CONTENT);
+            msLp.rightMargin = dp(8);
+            modeSp.setLayoutParams(msLp);
+            chipsRow.addView(modeSp);
             final TextView folderCompress = chip("Compress all here", ACCENT, CHIP_BG);
             folderCompress.setPadding(dp(10), dp(6), dp(10), dp(7));
             folderCompress.setClickable(true);
             folderCompress.setContentDescription("Compress all waiting videos in " + f.label);
-            folderCompress.setOnClickListener(v -> {
-                List<ScanEngine.Candidate> inFolder = new ArrayList<>();
-                for (ScanEngine.Candidate c : candidates) if (f.key().equals(c.folderKey)) inFolder.add(c);
-                if (inFolder.isEmpty()) {
-                    toast("No large videos waiting in " + f.label + " yet — scanning");
-                    scanAsync(false);
-                } else {
-                    confirmCompressList(inFolder, "Shrink in " + f.label);
-                }
-            });
+            folderCompress.setOnClickListener(v -> compressAllInFolder(f));
             chipsRow.addView(folderCompress);
             mid.addView(chipsRow);
             row.addView(mid);
@@ -1007,6 +1048,9 @@ public final class MainActivity extends Activity {
             del.setOnClickListener(v -> confirmRemoveFolder(f));
             LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(44), dp(44));
             row.addView(del, dLp);
+            // tapping the folder row opens more options
+            row.setClickable(true);
+            row.setOnClickListener(v -> folderMenu(f));
             p.addView(row);
         }
 
@@ -1048,6 +1092,9 @@ public final class MainActivity extends Activity {
 
     private String folderModeLabel(String rawMode) {
         if (rawMode == null || rawMode.isEmpty()) return "Global";
+        if (rawMode.startsWith(SmoothPrefs.PRESET_PREFIX)) {
+            return "\u25c6 " + rawMode.substring(SmoothPrefs.PRESET_PREFIX.length());
+        }
         try {
             switch (CompressPlanner.Mode.valueOf(rawMode)) {
                 case BALANCED: return "Balanced";
@@ -1058,6 +1105,7 @@ public final class MainActivity extends Activity {
                 case PERCENT: return "% of original";
                 case TARGET_SIZE: return "Target MB";
                 case LOSSLESS: return "Near-lossless";
+                case CUSTOM: return "Custom";
                 default: return "Global";
             }
         } catch (Exception e) {
@@ -1065,24 +1113,132 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private String fpsLabel(int fpsCap) {
-        return fpsCap <= 0 ? "Original" : fpsCap + " fps";
+    /** Dropdown options for a shrink mode: Global + built-ins + every saved
+     *  custom preset by name (so one video or folder can use its own preset). */
+    private String[] modeDropdownItems() {
+        java.util.ArrayList<String> list = new java.util.ArrayList<>();
+        list.add("Global");
+        list.add("Balanced");
+        list.add("Smaller");
+        list.add("480p");
+        list.add("720p");
+        list.add("1080p");
+        list.add("% of original");
+        list.add("Target MB");
+        list.add("Near-lossless");
+        for (CustomPreset cp : prefs.presets()) list.add("\u25c6 " + cp.name);
+        return list.toArray(new String[0]);
     }
 
-    private void cycleFolderMode(FolderEntry f) {
-        String[] cycle = {"", CompressPlanner.Mode.BALANCED.name(), CompressPlanner.Mode.SMALLER.name(),
-                CompressPlanner.Mode.RES_480.name(), CompressPlanner.Mode.RES_720.name(), CompressPlanner.Mode.RES_1080.name(),
-                CompressPlanner.Mode.PERCENT.name(), CompressPlanner.Mode.TARGET_SIZE.name(), CompressPlanner.Mode.LOSSLESS.name()};
-        int idx = 0;
-        for (int i = 0; i < cycle.length; i++) if (cycle[i].equals(f.mode == null ? "" : f.mode)) idx = i;
-        String next = cycle[(idx + 1) % cycle.length];
+    private int modeDropdownIndex(String mode) {
+        if (mode == null || mode.isEmpty()) return 0;
+        if (mode.startsWith(SmoothPrefs.PRESET_PREFIX)) {
+            String name = mode.substring(SmoothPrefs.PRESET_PREFIX.length());
+            List<CustomPreset> ps = prefs.presets();
+            for (int i = 0; i < ps.size(); i++) if (ps.get(i).name.equals(name)) return 9 + i;
+            return 0;
+        }
+        try {
+            switch (CompressPlanner.Mode.valueOf(mode)) {
+                case BALANCED: return 1;
+                case SMALLER: return 2;
+                case RES_480: return 3;
+                case RES_720: return 4;
+                case RES_1080: return 5;
+                case PERCENT: return 6;
+                case TARGET_SIZE: return 7;
+                case LOSSLESS: return 8;
+                case CUSTOM: {
+                    String act = prefs.activePresetName();
+                    List<CustomPreset> ps = prefs.presets();
+                    for (int i = 0; i < ps.size(); i++) if (ps.get(i).name.equals(act)) return 9 + i;
+                    return 0;
+                }
+                default: return 0;
+            }
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    private String modeDropdownValue(int pos) {
+        if (pos >= 9) {
+            List<CustomPreset> ps = prefs.presets();
+            int i = pos - 9;
+            if (i < ps.size()) return SmoothPrefs.PRESET_PREFIX + ps.get(i).name;
+            return "";
+        }
+        switch (pos) {
+            case 1: return CompressPlanner.Mode.BALANCED.name();
+            case 2: return CompressPlanner.Mode.SMALLER.name();
+            case 3: return CompressPlanner.Mode.RES_480.name();
+            case 4: return CompressPlanner.Mode.RES_720.name();
+            case 5: return CompressPlanner.Mode.RES_1080.name();
+            case 6: return CompressPlanner.Mode.PERCENT.name();
+            case 7: return CompressPlanner.Mode.TARGET_SIZE.name();
+            case 8: return CompressPlanner.Mode.LOSSLESS.name();
+            case 9: return CompressPlanner.Mode.CUSTOM.name();
+            default: return "";
+        }
+    }
+
+    private void setFolderMode(FolderEntry f, String rawMode) {
         List<FolderEntry> all = prefs.folders();
-        for (FolderEntry x : all) if (x.key().equals(f.key())) x.mode = next;
+        for (FolderEntry x : all) if (x.key().equals(f.key())) x.mode = rawMode;
         prefs.setFolders(all);
         folderCounts.remove(f.key());
-        toast(f.label + ": mode " + folderModeLabel(next));
+        toast(f.label + ": mode " + folderModeLabel(rawMode));
         rebuildCurrent();
         scanAsync(false);
+    }
+
+    private void compressAllInFolder(final FolderEntry f) {
+        List<ScanEngine.Candidate> inFolder = new ArrayList<>();
+        for (ScanEngine.Candidate c : candidates) if (f.key().equals(c.folderKey)) inFolder.add(c);
+        if (inFolder.isEmpty()) {
+            toast("No large videos waiting in " + f.label + " yet — scanning");
+            scanAsync(false);
+        } else {
+            confirmCompressList(inFolder, "Shrink in " + f.label);
+        }
+    }
+
+    private void rescanFolder(final FolderEntry f) {
+        folderCounts.remove(f.key());
+        folderBytes.remove(f.key());
+        toast("Rescanning " + f.label + "…");
+        scanAsync(false);
+    }
+
+    /** "More options" when tapping a folder row. */
+    private void folderMenu(final FolderEntry f) {
+        String[] opts = {"Compress all here", "Rescan this folder", "Change shrink mode…", "Stop watching…"};
+        new AlertDialog.Builder(this)
+                .setTitle(f.label)
+                .setItems(opts, (d, w) -> {
+                    switch (w) {
+                        case 0: compressAllInFolder(f); break;
+                        case 1: rescanFolder(f); break;
+                        case 2: changeModeDialog(f); break;
+                        case 3: confirmRemoveFolder(f); break;
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Single-choice mode list (same options as the folder dropdown). */
+    private void changeModeDialog(final FolderEntry f) {
+        final String[] items = modeDropdownItems();
+        int sel = Math.max(0, modeDropdownIndex(f.mode));
+        new AlertDialog.Builder(this)
+                .setTitle("Shrink mode for " + f.label)
+                .setSingleChoiceItems(items, sel, (d, w) -> {
+                    setFolderMode(f, modeDropdownValue(w));
+                    d.dismiss();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private String presetPath(String dirName) {
@@ -1182,6 +1338,26 @@ public final class MainActivity extends Activity {
         hsv.setHorizontalScrollBarEnabled(false);
         hsv.addView(chips);
         p.addView(hsv);
+
+        int resettable = ledger.count(Ledger.Status.COMPRESSED)
+                + ledger.count(Ledger.Status.FAILED) + ledger.count(Ledger.Status.SKIPPED);
+        if (resettable > 0) {
+            LinearLayout forget = pillButton("Forget & re-offer all (" + resettable + ") — test presets", 0, false);
+            GradientDrawable fgd = new GradientDrawable();
+            fgd.setCornerRadius(dp(28));
+            fgd.setColor(Color.TRANSPARENT);
+            fgd.setStroke(dp(1.5f), AMBER);
+            forget.setBackground(fgd);
+            for (int i = 0; i < forget.getChildCount(); i++) {
+                View ch = forget.getChildAt(i);
+                if (ch instanceof ImageView) ((ImageView) ch).setColorFilter(AMBER, PorterDuff.Mode.SRC_IN);
+                if (ch instanceof TextView) ((TextView) ch).setTextColor(AMBER);
+            }
+            LinearLayout.LayoutParams fLp = matchWrap(); fLp.topMargin = dp(10);
+            forget.setLayoutParams(fLp);
+            forget.setOnClickListener(v -> confirmForgetAll());
+            p.addView(forget);
+        }
 
         List<Ledger.Entry> shownList = new ArrayList<>();
         for (Ledger.Entry e : all) {
@@ -1309,6 +1485,21 @@ public final class MainActivity extends Activity {
             }));
         }
         addModeRow(shrink, CompressPlanner.Mode.LOSSLESS, "Near-lossless", "Original resolution at max quality (constant-quality encode when supported) — largest output");
+
+        // ---- custom named presets ----
+        List<CustomPreset> presets = prefs.presets();
+        sectionHead(shrink, "Custom presets",
+                presets.isEmpty() ? "" : presets.size() + " saved");
+        TextView cpNote = text("Make your own resolution + bitrate + codec combination. Custom presets may be selected as a global mode or per folder.", 12.5f, false, MUTED);
+        LinearLayout.LayoutParams cpNp = matchWrap(); cpNp.topMargin = dp(4);
+        shrink.addView(cpNote, cpNp);
+        for (final CustomPreset cp : presets) addCustomPresetRow(shrink, cp);
+        LinearLayout newPreset = primaryButton("＋ New custom preset", R.drawable.ic_settings);
+        LinearLayout.LayoutParams npLp = matchWrap(); npLp.topMargin = dp(14);
+        newPreset.setLayoutParams(npLp);
+        newPreset.setOnClickListener(v -> showPresetEditor(null));
+        shrink.addView(newPreset);
+
         p.addView(shrink);
 
         LinearLayout which = card();
@@ -1342,7 +1533,7 @@ public final class MainActivity extends Activity {
                 prefs.gentle(), on -> prefs.setGentle(on)));
         battery.addView(switchRow("Pause when hot", "Briefly pause jobs while the phone reports severe thermal throttling",
                 prefs.pauseWhenHot(), on -> prefs.setPauseWhenHot(on)));
-        // frame-rate cap cycle chip
+        // frame-rate cap dropdown list
         LinearLayout fpsRow = new LinearLayout(this);
         fpsRow.setOrientation(LinearLayout.HORIZONTAL);
         fpsRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1354,19 +1545,16 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams fdLp = matchWrap(); fdLp.topMargin = dp(1);
         fpsCol.addView(fpsDesc, fdLp);
         fpsRow.addView(fpsCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        final TextView fpsChip = chip("FPS: " + fpsLabel(prefs.fpsCap()), ACCENT_DARK, CHIP_BG);
-        fpsChip.setClickable(true);
-        fpsChip.setOnClickListener(v -> {
-            int[] cycle = {0, 30, 24, 60};
-            int cur = prefs.fpsCap();
-            int next = cycle[0];
-            for (int i = 0; i < cycle.length; i++) if (cycle[i] == cur) next = cycle[(i + 1) % cycle.length];
-            prefs.setFpsCap(next);
-            fpsChip.setText("FPS: " + fpsLabel(next));
-        });
-        fpsRow.addView(fpsChip);
+        final int[] fpsOptions = {0, 24, 30, 60};
+        final String[] fpsLabels = {"Original", "24 fps", "30 fps", "60 fps"};
+        int fpsSel = 0;
+        for (int i = 0; i < fpsOptions.length; i++) if (fpsOptions[i] == prefs.fpsCap()) fpsSel = i;
+        Spinner fpsDrop = drop(fpsLabels, fpsSel, pos -> prefs.setFpsCap(fpsOptions[pos]));
+        fpsDrop.setContentDescription("Frame rate cap: " + fpsLabels[fpsSel] + ". Open the list to change it.");
+        LinearLayout.LayoutParams fsLp = new LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.WRAP_CONTENT);
+        fpsRow.addView(fpsDrop, fsLp);
         battery.addView(fpsRow);
-        // output codec cycle chip
+        // output codec dropdown list (replaces the tap-to-cycle chip)
         LinearLayout codecRow = new LinearLayout(this);
         codecRow.setOrientation(LinearLayout.HORIZONTAL);
         codecRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -1379,14 +1567,10 @@ public final class MainActivity extends Activity {
         codecCol.addView(codecDesc, cdLp);
         codecRow.addView(codecCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         final String[] codecLabels = {"Auto", "H.264", "HEVC"};
-        final TextView codecChip = chip("Codec: " + codecLabels[prefs.outputCodec()], ACCENT_DARK, CHIP_BG);
-        codecChip.setClickable(true);
-        codecChip.setOnClickListener(v -> {
-            int next = (prefs.outputCodec() + 1) % 3;
-            prefs.setOutputCodec(next);
-            codecChip.setText("Codec: " + codecLabels[next]);
-        });
-        codecRow.addView(codecChip);
+        Spinner codecDrop = drop(codecLabels, prefs.outputCodec(), pos -> prefs.setOutputCodec(pos));
+        codecDrop.setContentDescription("Output codec: " + codecLabels[prefs.outputCodec()] + ". Open the list to change it.");
+        LinearLayout.LayoutParams cdLp2 = new LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.WRAP_CONTENT);
+        codecRow.addView(codecDrop, cdLp2);
         battery.addView(codecRow);
         p.addView(battery);
 
@@ -1421,7 +1605,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout about = card();
         about.addView(text("About Smooth", 16, true, INK));
-        TextView ab = text("Version 1.2.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
+        TextView ab = text("Version 1.3.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
                 13.5f, false, MUTED);
         LinearLayout.LayoutParams abLp = matchWrap(); abLp.topMargin = dp(4);
         about.addView(ab, abLp);
@@ -1510,6 +1694,142 @@ public final class MainActivity extends Activity {
         parent.addView(row);
     }
 
+    // ---- custom preset rows and editor ---------------------------------------
+
+    private void addCustomPresetRow(LinearLayout parent, final CustomPreset cp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(2));
+        boolean sel = prefs.mode() == CompressPlanner.Mode.CUSTOM && cp.name.equals(prefs.activePresetName());
+        FrameLayout radio = new FrameLayout(this);
+        GradientDrawable ring = new GradientDrawable();
+        ring.setShape(GradientDrawable.OVAL);
+        if (sel) ring.setColor(ACCENT);
+        else { ring.setColor(Color.TRANSPARENT); ring.setStroke(dp(2), MUTED); }
+        radio.setBackground(ring);
+        if (sel) {
+            View inner = new View(this);
+            GradientDrawable id = new GradientDrawable();
+            id.setShape(GradientDrawable.OVAL); id.setColor(Color.WHITE);
+            inner.setBackground(id);
+            radio.addView(inner, new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.CENTER));
+        }
+        LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        rLp.rightMargin = dp(12);
+        row.addView(radio, rLp);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(text(cp.name, 15, sel, INK));
+        TextView d = text(cp.describe(), 12.5f, false, MUTED);
+        LinearLayout.LayoutParams dLp = matchWrap(); dLp.topMargin = dp(1);
+        col.addView(d, dLp);
+        row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        FrameLayout edit = new FrameLayout(this);
+        GradientDrawable eg = new GradientDrawable();
+        eg.setCornerRadius(dp(12)); eg.setColor(CHIP_BG);
+        edit.setBackground(eg);
+        TextView en = text("Edit", 12, true, ACCENT_DARK);
+        edit.addView(en, new FrameLayout.LayoutParams(dp(34), dp(22), Gravity.CENTER));
+        edit.setClickable(true);
+        edit.setContentDescription("Edit preset " + cp.name);
+        edit.setOnClickListener(v -> showPresetEditor(cp));
+        row.addView(edit, new LinearLayout.LayoutParams(dp(34), dp(22)));
+        row.setClickable(true);
+        row.setOnClickListener(v -> {
+            prefs.setMode(CompressPlanner.Mode.CUSTOM);
+            prefs.setActivePresetName(cp.name);
+            toast("Shrink mode: " + cp.name);
+            rebuildCurrent();
+        });
+        parent.addView(row);
+    }
+
+    private int indexOfVal(int[] arr, int v) {
+        for (int i = 0; i < arr.length; i++) if (arr[i] == v) return i;
+        return 0;
+    }
+
+    /** Dialog to create or edit a named custom preset (all dropdowns, saved in one go). */
+    private void showPresetEditor(final CustomPreset existing) {
+        final boolean editing = existing != null;
+        LinearLayout v = new LinearLayout(this);
+        v.setOrientation(LinearLayout.VERTICAL);
+        v.setPadding(dp(24), dp(20), dp(24), dp(4));
+        v.addView(text(editing ? "Edit \"" + existing.name + "\"" : "New custom preset", 16, true, INK));
+        TextView note = text("Name the combination, then pick a resolution cap, bitrate, codec and frame rate.", 12.5f, false, MUTED);
+        LinearLayout.LayoutParams nLpv = matchWrap(); nLpv.topMargin = dp(4);
+        v.addView(note, nLpv);
+
+        final EditText name = new EditText(this);
+        name.setHint("Preset name");
+        name.setSingleLine(true);
+        if (editing) name.setText(existing.name);
+        LinearLayout.LayoutParams nameLp = matchWrap(); nameLp.topMargin = dp(14);
+        name.setLayoutParams(nameLp);
+        v.addView(name);
+
+        final int[] caps = {0, 854, 1280, 1920, 3840};
+        final String[] capLabels = {"Original", "480p (854px)", "720p (1280px)", "1080p (1920px)", "4K (3840px)"};
+        final int[] bitrates = {0, 250, 500, 750, 1000, 1500, 2000, 3000, 5000, 8000, 12000};
+        final String[] bitrateLabels = {"Auto (from source)", "250 kbps", "500 kbps", "750 kbps", "1 Mbps",
+                "1.5 Mbps", "2 Mbps", "3 Mbps", "5 Mbps", "8 Mbps", "12 Mbps"};
+        final int[] fpsOpts = {0, 24, 30, 60};
+        final String[] fpsLabels = {"Original", "24 fps", "30 fps", "60 fps"};
+        final String[] codecLabels = {"Auto", "H.264", "HEVC"};
+
+        Spinner capDrop = fieldDropdown(v, "Resolution cap", capLabels,
+                editing ? indexOfVal(caps, existing.capLong) : 0);
+        Spinner brDrop = fieldDropdown(v, "Video bitrate", bitrateLabels,
+                editing ? indexOfVal(bitrates, existing.bitrateKbps) : 0);
+        Spinner codecSp = fieldDropdown(v, "Codec", codecLabels,
+                editing ? existing.codec : 0);
+        Spinner fpsSp = fieldDropdown(v, "Frame rate", fpsLabels,
+                editing ? indexOfVal(fpsOpts, existing.fps) : 0);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setView(v)
+                .setPositiveButton("Save", null)
+                .setNegativeButton("Cancel", null)
+                .create();
+        if (editing) {
+            dlg.setButton(AlertDialog.BUTTON_NEUTRAL, "Delete", (d, w) -> {
+                prefs.deletePreset(existing.name);
+                toast("Preset deleted");
+                rebuildCurrent();
+            });
+        }
+        dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(btn -> {
+            String n = name.getText() == null ? "" : name.getText().toString().trim();
+            if (n.isEmpty()) {
+                toast("Give the preset a name first");
+                return;
+            }
+            CustomPreset cp = new CustomPreset(n,
+                    caps[capDrop.getSelectedItemPosition()],
+                    bitrates[brDrop.getSelectedItemPosition()],
+                    codecSp.getSelectedItemPosition(),
+                    fpsOpts[fpsSp.getSelectedItemPosition()]);
+            prefs.upsertPreset(cp);
+            if (editing && existing.name.equals(prefs.activePresetName())) prefs.setActivePresetName(n);
+            toast(editing ? "Preset updated" : "Preset saved");
+            dlg.dismiss();
+            rebuildCurrent();
+        }));
+        dlg.show();
+    }
+
+    private Spinner fieldDropdown(LinearLayout container, String label, String[] items, int sel) {
+        TextView t = text(label, 13, true, ACCENT_DARK);
+        LinearLayout.LayoutParams tl = matchWrap(); tl.topMargin = dp(12);
+        container.addView(t, tl);
+        Spinner sp = drop(items, sel, i -> {});
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.setLayoutParams(sl);
+        container.addView(sp);
+        return sp;
+    }
+
     private LinearLayout switchRow(String title, String desc, boolean initial, final BoolSink sink) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -1583,13 +1903,36 @@ public final class MainActivity extends Activity {
         }
         body.addView(detailRow("After", prefs.keepOriginal() ? "Original kept; writes a _smooth copy" : "Original replaced in place"));
 
+        // per-video shrink mode (applies to this file only; Global = folder/global)
+        final AlertDialog[] dlgRef = new AlertDialog[1];
+        final String cam = prefs.candidateMode(c.path, c.size);
+        LinearLayout modeRow = new LinearLayout(this);
+        modeRow.setOrientation(LinearLayout.HORIZONTAL);
+        modeRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams modeLp = matchWrap(); modeLp.topMargin = dp(10);
+        modeRow.setLayoutParams(modeLp);
+        TextView modeLab = text("Shrink mode", 13, true, MUTED);
+        LinearLayout.LayoutParams ml2 = new LinearLayout.LayoutParams(dp(120), ViewGroup.LayoutParams.WRAP_CONTENT);
+        modeRow.addView(modeLab, ml2);
+        final int camIdx = (cam == null || cam.isEmpty()) ? 0 : modeDropdownIndex(cam);
+        final Spinner camDrop = drop(modeDropdownItems(), camIdx, pos -> {
+            prefs.setCandidateMode(c.path, c.size, modeDropdownValue(pos));
+            dlgRef[0].dismiss();
+            showCandidateDetail(c);
+        });
+        LinearLayout.LayoutParams cs2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        camDrop.setLayoutParams(cs2);
+        modeRow.addView(camDrop);
+        body.addView(modeRow);
+
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("Shrink this video?")
                 .setView(body)
                 .setPositiveButton("Compress now", (d, w) -> confirmCompressOne(c))
                 .setNeutralButton("Skip", (d, w) -> skipCandidate(c))
                 .setNegativeButton("Close", null);
-        b.show();
+        dlgRef[0] = b.create();
+        dlgRef[0].show();
     }
 
     private View detailRow(String label, String value) {
@@ -1640,6 +1983,27 @@ public final class MainActivity extends Activity {
             body.addView(actions);
         }
 
+        // Re-shrink: forget the entry and offer the (still-existing) file again
+        // with the current preset - no more one-by-one forgetting to test presets.
+        final AlertDialog[] dlgRef2 = new AlertDialog[1];
+        boolean canReshrink = (e.status == Ledger.Status.COMPRESSED || e.status == Ledger.Status.FAILED
+                || e.status == Ledger.Status.SKIPPED) && recompressTargetExists(e);
+        if (canReshrink) {
+            LinearLayout ra = new LinearLayout(this);
+            ra.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams raLp = matchWrap(); raLp.topMargin = dp(4);
+            ra.setLayoutParams(raLp);
+            TextView reshrink = text("Re-shrink with current preset…", 14.5f, true, AMBER);
+            reshrink.setPadding(dp(10), dp(10), dp(10), dp(10));
+            reshrink.setClickable(true);
+            reshrink.setOnClickListener(v -> {
+                dlgRef2[0].dismiss();
+                reshrinkEntry(e);
+            });
+            ra.addView(reshrink);
+            body.addView(ra);
+        }
+
         AlertDialog.Builder b = new AlertDialog.Builder(this)
                 .setTitle("History entry")
                 .setView(body);
@@ -1652,7 +2016,42 @@ public final class MainActivity extends Activity {
             rebuildCurrent();
         });
         b.setNegativeButton("Close", null);
-        b.show();
+        dlgRef2[0] = b.create();
+        dlgRef2[0].show();
+    }
+
+    /** True when one of this entry's files (result, else original) is still on disk. */
+    private boolean recompressTargetExists(Ledger.Entry e) {
+        String[] paths = {e.newPath, e.origPath};
+        for (String p : paths) {
+            if (p == null || p.isEmpty() || SafFolders.isSafPath(p)) continue;
+            try { if (new File(p).isFile()) return true; } catch (Exception ignored) {}
+        }
+        return false;
+    }
+
+    /** Forget one history entry and re-scan so the file is offered again. */
+    private void reshrinkEntry(Ledger.Entry e) {
+        ledger.remove(e);
+        String gone = recompressTargetExists(e) ? "" : " (file not on disk)";
+        toast("Forgotten" + gone + " — rescanning to re-offer " + e.name);
+        rebuildCurrent();
+        scanAsync(false);
+    }
+
+    /** Forget every compressed/failed/skipped entry at once (keeps deleted tombstones). */
+    private void confirmForgetAll() {
+        new AlertDialog.Builder(this)
+                .setTitle("Forget & re-offer everything?")
+                .setMessage("Every compressed, failed and skipped entry is removed from History. Files still on disk are offered again on the next scan — handy when testing different presets. Deleted-video tombstones are kept.")
+                .setPositiveButton("Forget all", (d, w) -> {
+                    int n = ledger.forgetShrinkResults();
+                    toast(n + " entry" + (n == 1 ? "" : "s") + " forgotten — rescanning");
+                    rebuildCurrent();
+                    scanAsync(false);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     private View detailText(String label, String value) {

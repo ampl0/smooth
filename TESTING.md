@@ -212,6 +212,45 @@ Guest (final v1.0.1→v1.2.0 APK, fresh prefix):
 Evidence: test-evidence/v12-settings.png (+ OCR records for sort)
 ```
 
+## v1.3.0 (named presets, dropdowns, folder menu, History re-shrink, encoder retry)
+
+```
+Host: 38/38 PASS (test-evidence/host-test.txt).
+  New this version: CustomPreset labels ("720p (1280px) · 1.5 Mbps ·
+  H.264", "Original · Auto (from source) · HEVC"), custom cap + explicit
+  bitrate, original-res + auto VBR, missing-preset fallback, and the
+  planner path used by PRESET:<name> overrides.
+Static: triage on the final APK — version 1.3.0 (5), 1 activity, 1
+  service, 1 provider, still NO android.permission.INTERNET.
+Guest (final v1.3.0 APK; prefix seeded with one named preset "720"
+  [1280px cap, 2.0 Mbps, H.264, 30 fps] and the demo watch folder):
+  Home: every waiting row has a Mode Spinner; with an override stored
+  the row reads "Mode ◆ 720" and the plan dialog resolves
+  "720 · 720p · 2.0 Mbps · ~2.0 MB" (OCR-verified).
+  Folders: folder row shows the same "◆ 720" dropdown; tapping the row
+  title opens the row menu — "Compress all here", "Rescan this folder",
+  "Change shrink mode...", "Stop watching...", "Cancel".
+  Settings: saved preset row renders ("720  Edit  Original · Auto (from
+  source) · Auto"), and the guest prefs file on disk contains
+  custom_presets / active_preset — the UI→prefs→planner chain is real,
+  not just painted.
+  History: a tap-driven compress of the demo (guest extractor absent →
+  FAILED) produces an entry whose detail shows the preset plan,
+  "Re-shrink with current preset…" and "Forget entry"; the tab header
+  shows "Forget & re-offer all (1) — test presets". ledger.txt confirms
+  the FAILED line.
+  Encoder "no frames": NOT guest-exercisable (the guest extractor dies
+  before the encoder is reached). The bounded idle guard, 90 s flush and
+  the single plain-CBR retry are compile + review verified; the failure
+  text is matched exactly ("encoder produced no frames").
+Guest automation limits hit again: `cmd text` remaps keycodes through
+  the guest IME (only digits map 1:1), and a Spinner inside an
+  AlertDialog dismisses the dialog instead of opening its popup, so
+  in-dialog dropdowns are proven by code review, not taps. Top-level
+  Spinners, tabs, rows and buttons are all tap/click_text verified.
+Evidence: test-evidence/v13-*.png; gallery in docs/SCREENSHOTS.md.
+```
+
 ## Layer 4: real device (not done here)
 
 Actual transcode quality/speed, SAF write-back + delete, preset-folder

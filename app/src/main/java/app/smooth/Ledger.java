@@ -105,6 +105,22 @@ public final class Ledger {
         save();
     }
 
+    /** Remove every shrink-result entry (compressed/failed/skipped) but keep
+     *  DELETED tombstones. Returns how many entries were forgotten. */
+    public synchronized int forgetShrinkResults() {
+        List<Entry> keep = new ArrayList<>();
+        int n = 0;
+        for (Entry e : entries) {
+            if (e.status != Status.DELETED) { n++; continue; }
+            keep.add(e);
+        }
+        if (n == 0) return 0;
+        entries.clear();
+        entries.addAll(keep);
+        save();
+        return n;
+    }
+
     /** True if this exact file (path+size) was already compressed/skipped/failed. */
     public boolean knows(String path, long size) {
         String k = path + "|" + size;

@@ -187,6 +187,45 @@ Every screen was screenshot-verified in the guest and iterated once
 - Release builds here are signed with the debug key for testing; use an
   upload key for store distribution.
 
+## v1.3.0 design notes — presets, lists, and honest failure
+
+**Why a preset is a mode string, not a new enum.** Users create presets at
+runtime, but five separate places already answer "which mode?": the global
+setting, a folder's `m`, a per-video override, the notification job, and
+the planner. Adding a parallel preset channel would have meant touching
+all five. Instead `PRESET:<name>` is just another mode string, resolved in
+one place (`SmoothPrefs.planForCandidate`). The dropdowns are then a pure
+view concern: labels in, mode string out.
+
+**Precedence is explicit.** Per-video override beats folder mode beats
+global mode. This is the only ordering that lets "this one video, this one
+folder, everything else" coexist without a settings matrix, and it is
+what makes the History "test presets" loop meaningful: you can try a
+preset on one file, then on a folder, then globally.
+
+**Dropdowns, not dialogs, for mode.** A Spinner keeps the current value
+visible on the row and opens the full list in one tap; a dialog costs a
+tap and hides context. The trade-off is that Spinners are awkward to
+automate in a headless guest (a tap inside an `AlertDialog` dismisses it),
+so in-dialog dropdowns are the one part of the UI verified by review
+rather than by screenshot — documented in `TESTING.md` instead of hidden.
+
+**Forget keeps tombstones.** "Forget & re-offer all" must not resurrect
+files the user deleted. `forgetShrinkResults()` therefore drops only
+non-`DELETED` entries; the tombstone is the promise that Smooth will not
+re-offer a file you removed on purpose.
+
+**Retry once, on one exact message.** A blanket retry hides real bugs and
+turns a fast failure into a slow one. The encoder fallback triggers only
+on `"encoder produced no frames"`, runs exactly one plain-CBR pass, and
+re-raises anything else. If the second pass also yields zero frames, the
+job fails with the original message so the ledger tells the truth.
+
+**No images in releases.** Screenshots are evidence, not payload. They
+belong next to the code that produced them, so they live in
+`docs/SCREENSHOTS.md` and `test-evidence/`, and release assets stay
+APKs + checksums.
+
 ## Credits
 
 Development method and docs/testing patterns: [`ampl0/cleanvoice`](https://github.com/ampl0/cleanvoice)

@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Smooth brand background: warm off-white cream (matches the logo art). -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient android:startColor="#0E7490" android:centerColor="#0B5E75" android:endColor="#083F52" android:angle="315" />
+    <solid android:color="#FCF4EB" />
 </shape>

@@ -188,3 +188,74 @@ gh api -X PUT repos/ampl0/smooth/topics -f 'names[]=android' ...
 
 (APKs are debug-signed for testing — same convention as CleanVoice; swap
 in an upload key before any store submission.)
+
+## 9. Reproducing v1.3.0 (presets, dropdowns, History reset)
+
+The host-test class list gained `CustomPreset`:
+
+```bash
+javac -d /tmp/sc \
+  app/src/main/java/app/smooth/{VideoProbe,ScanEngine,Ledger,CompressPlanner,CustomPreset,FolderEntry}.java \
+  tools/host-test/TestMain.java
+java -Dfixtures=$PWD/tools/host-test/fixtures -cp /tmp/sc app.smooth.TestMain
+# expect: passed=38 failed=0   (saved to test-evidence/host-test.txt)
+```
+
+Preset editing in the guest (tap-driven; the name field accepts digits
+because the guest IME remaps letter keycodes):
+
+```bash
+$P cmd click_text "Settings"; sleep 1
+$P cmd swipe 360 1000 360 700 250        # scroll to the presets card
+$P cmd click_text "New preset"; sleep 1  # editor: name + 4 dropdowns
+$P cmd tap <name field x> <y>            # type digits, e.g. 720
+$P cmd click_text "Save"; sleep 1
+$P cmd click_text "Settings"; sleep 1
+$P cmd swipe 360 1000 360 700 250
+$P shot --frame-dir "$D/frames" --out "$E/preset-saved.png"
+```
+
+To prove a preset reaches the *per-video* and *per-folder* labels without
+fighting the IME, seed the prefs file directly (the app reads it on
+launch), then screenshot:
+
+```bash
+W=/home/pengu/.local/share/pengudroid/data/app.smooth
+# custom_presets=[{"n":"720","cl":1280,"br":2000,"co":1,"f":30}]
+# folders=[{... ,"m":"PRESET:720"}]
+# candidate_modes={"<abs path>|<size>":"PRESET:720"}
+# chown pengu:pengu $W/shared_prefs/smooth_prefs.xml
+$P cmd click_text "Folders"   # row shows "◆ 720"
+$P cmd click_text "Watch folder"   # row menu: Compress all here / Rescan /
+                                   # Change shrink mode... / Stop watching...
+```
+
+History reset (needs at least one entry; in the guest any compress fails
+and is recorded):
+
+```bash
+$P cmd click_text "History"
+$P cmd click_text "big-demo.mp4"    # entry dialog: Re-shrink with current
+                                    # preset... / Forget entry
+$P cmd click_text "Close"
+# header action: "Forget & re-offer all (N) — test presets"
+```
+
+Known guest limits (unchanged, do not "fix" them in the app): synthetic
+text is remapped by the guest IME (digits survive), and a Spinner inside
+an `AlertDialog` dismisses the dialog instead of opening its popup — use
+`click_text` on top-level labels and code review for in-dialog lists.
+
+## 10. Release shape from v1.3.0 on
+
+```bash
+cd app/build/outputs/apk/release
+sha256sum *.apk > SHA256SUMS.txt
+gh release create v1.3.0 ./*.apk ./SHA256SUMS.txt \
+  --title "Smooth v1.3.0" --notes-file RELEASE_NOTES_130.md
+```
+
+Do **not** attach screenshots: they live in `docs/SCREENSHOTS.md`
+(gallery) and `test-evidence/` (raw frames). Verify with
+`gh release view v1.3.0 --json assets` (3 assets) and
+`curl -sI https://github.com/ampl0/smooth/releases/latest` (302).

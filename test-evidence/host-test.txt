@@ -28,7 +28,13 @@ PASS plan near-lossless keeps res + CQ + no shrink claim  near-lossless · 8.0 M
 PASS plan percent 30 ~30% size  ratio=0.30 est=1.8 MB
 PASS plan target 2MB est <= ~2.6MB  2 MB vbitrate=1969152
 PASS plan unknown-probe safe default  1280x720 1800000
+PASS plan custom cap+explicit bitrate  1280x720 br=1500000 vbr=false
+PASS plan custom summary names preset  Reels 720 · 720p · 1.5 Mbps · ~1.6 MB
+PASS plan custom orig res + auto bitrate VBR  1280x720 Orig Auto · 720p · 3.7 Mbps · ~3.6 MB
+PASS plan custom no-preset fallback safe  1280x720 3678364
+PASS preset labels specific  720p (1280px) · 1.5 Mbps · H.264
+PASS preset labels auto  Original · Auto (from source) · HEVC
 PASS fitDims portrait 1080x1920 cap1280  720x1280
 PASS fitDims never upscales  320x240
 ----
-passed=32 failed=0
+passed=38 failed=0

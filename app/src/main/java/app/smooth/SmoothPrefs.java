@@ -64,6 +64,115 @@ public final class SmoothPrefs {
     public int outputCodec() { return sp.getInt("output_codec", 0); }
     public void setOutputCodec(int v) { sp.edit().putInt("output_codec", v).apply(); }
 
+    // ---- custom named presets -------------------------------------------------
+
+    private static final String PRESETS_KEY = "custom_presets";
+    private static final String ACTIVE_PRESET_KEY = "active_preset";
+
+    public List<CustomPreset> presets() {
+        List<CustomPreset> out = new ArrayList<>();
+        String raw = sp.getString(PRESETS_KEY, null);
+        if (raw == null) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                out.add(new CustomPreset(
+                        o.optString("n", ""),
+                        o.optInt("cl", 0),
+                        o.optInt("br", 0),
+                        o.optInt("co", 0),
+                        o.optInt("f", 0)));
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    public void setPresets(List<CustomPreset> ps) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (CustomPreset p : ps) {
+                JSONObject o = new JSONObject();
+                o.put("n", p.name);
+                o.put("cl", p.capLong);
+                o.put("br", p.bitrateKbps);
+                o.put("co", p.codec);
+                o.put("f", p.fps);
+                arr.put(o);
+            }
+            sp.edit().putString(PRESETS_KEY, arr.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Add a preset, or replace the one with the same name. */
+    public void upsertPreset(CustomPreset p) {
+        List<CustomPreset> ps = presets();
+        List<CustomPreset> out = new ArrayList<>();
+        boolean replaced = false;
+        for (CustomPreset x : ps) {
+            if (x.name.equals(p.name)) { out.add(p); replaced = true; }
+            else out.add(x);
+        }
+        if (!replaced) out.add(p);
+        setPresets(out);
+        if (activePresetName().isEmpty()) setActivePresetName(p.name);
+    }
+
+    public void deletePreset(String name) {
+        List<CustomPreset> out = new ArrayList<>();
+        for (CustomPreset x : presets()) if (!x.name.equals(name)) out.add(x);
+        setPresets(out);
+        if (name.equals(activePresetName())) {
+            sp.edit().putString(ACTIVE_PRESET_KEY, out.isEmpty() ? "" : out.get(0).name).apply();
+        }
+    }
+
+    /** The preset used when mode == CUSTOM (falls back to the first saved one). */
+    public CustomPreset activePreset() {
+        List<CustomPreset> ps = presets();
+        if (ps.isEmpty()) return null;
+        String n = activePresetName();
+        for (CustomPreset p : ps) if (p.name.equals(n)) return p;
+        return ps.get(0);
+    }
+
+    public String activePresetName() { return sp.getString(ACTIVE_PRESET_KEY, ""); }
+    public void setActivePresetName(String n) { sp.edit().putString(ACTIVE_PRESET_KEY, n).apply(); }
+
+    // ---- per-video shrink mode overrides --------------------------------------
+    // keyed by path|size so a re-compressed file (different size) starts fresh.
+
+    private static final String CAND_MODES_KEY = "candidate_modes";
+
+    /** "" = use the folder/global mode for this file. */
+    public String candidateMode(String path, long size) {
+        String k = path + "|" + size;
+        String raw = sp.getString(CAND_MODES_KEY, null);
+        if (raw == null) return "";
+        try {
+            JSONObject o = new JSONObject(raw);
+            String v = o.optString(k, "");
+            return v;
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** Set (mode non-empty) or clear (empty) a per-video mode override. */
+    public void setCandidateMode(String path, long size, String mode) {
+        try {
+            JSONObject o = new JSONObject(sp.getString(CAND_MODES_KEY, "{}"));
+            String k = path + "|" + size;
+            if (mode == null || mode.isEmpty()) o.remove(k);
+            else o.put(k, mode);
+            sp.edit().putString(CAND_MODES_KEY, o.toString()).apply();
+        } catch (Exception e) {
+            sp.edit().putString(CAND_MODES_KEY, "{}").apply();
+        }
+    }
+
     /** WatchJobService: compress newly found large videos instead of only notifying. */
     public boolean autoShrinkNew() { return sp.getBoolean("auto_shrink_new", false); }
     public void setAutoShrinkNew(boolean v) { sp.edit().putBoolean("auto_shrink_new", v).apply(); }
@@ -72,10 +181,14 @@ public final class SmoothPrefs {
 
     /** Resolve the output encoder mime from the setting + device capabilities (cached). */
     public String resolveOutputMime() {
-        int want = outputCodec();
-        if (want == 1) return "video/avc";
+        return resolveOutputMime(outputCodec());
+    }
+
+    /** Resolve a concrete codec choice (0 auto, 1 H.264, 2 HEVC) to a mime. */
+    public String resolveOutputMime(int codec) {
+        if (codec == 1) return "video/avc";
         boolean hevc = hasHardwareHevcEncoder();
-        if (want == 2) return hevc ? "video/hevc" : "video/avc";
+        if (codec == 2) return hevc ? "video/hevc" : "video/avc";
         return hevc ? "video/hevc" : "video/avc"; // Auto
     }
 
@@ -105,31 +218,64 @@ public final class SmoothPrefs {
     public boolean firstRunDone() { return sp.getBoolean("first_run_done", false); }
     public void setFirstRunDone(boolean v) { sp.edit().putBoolean("first_run_done", v).apply(); }
 
-    private CompressPlanner.Plan decorate(CompressPlanner.Plan p) {
-        p.fpsCap = fpsCap();
+    private CompressPlanner.Plan decorate(CompressPlanner.Plan p, CustomPreset preset) {
+        if (preset != null) {
+            // A custom preset carries its own codec + FPS overrides.
+            p.fpsCap = preset.fps;
+            p.outputMime = resolveOutputMime(preset.codec);
+        } else {
+            p.fpsCap = fpsCap();
+            p.outputMime = resolveOutputMime();
+        }
         p.gentle = gentle();
-        p.outputMime = resolveOutputMime();
         if ("video/hevc".equals(p.outputMime)) p.summary = p.summary + " · HEVC";
         return p;
     }
 
     public CompressPlanner.Plan planFor(VideoProbe probe, long fileSize) {
-        return decorate(CompressPlanner.plan(probe, fileSize, mode(), percent(), targetMb()));
+        CompressPlanner.Mode m = mode();
+        CustomPreset preset = m == CompressPlanner.Mode.CUSTOM ? activePreset() : null;
+        return decorate(CompressPlanner.plan(probe, fileSize, m, percent(), targetMb(), preset), preset);
     }
 
-    /** Plan for a candidate, honoring its folder's mode override when set. */
+    /** Prefix used in mode strings to point at one named preset, e.g.
+     *  "PRESET:Reels 720p" - lets a single video or folder use its own preset. */
+    public static final String PRESET_PREFIX = "PRESET:";
+
+    /** The preset named by a mode string, or null when it is not a preset
+     *  reference (or the preset has since been deleted). */
+    public CustomPreset presetForMode(String modeString) {
+        if (modeString == null || !modeString.startsWith(PRESET_PREFIX)) return null;
+        String name = modeString.substring(PRESET_PREFIX.length());
+        for (CustomPreset p : presets()) if (p.name.equals(name)) return p;
+        return null;
+    }
+
+    /** Plan for a candidate, honoring (in priority order) a per-video override,
+     *  then its folder's mode override, then the global mode. */
     public CompressPlanner.Plan planForCandidate(ScanEngine.Candidate cand) {
         CompressPlanner.Mode m = mode();
-        if (cand != null && cand.folderKey != null) {
-            for (FolderEntry f : folders()) {
-                if (f.key().equals(cand.folderKey) && f.mode != null && !f.mode.isEmpty()) {
-                    try { m = CompressPlanner.Mode.valueOf(f.mode); } catch (Exception ignored) {}
-                    break;
+        CustomPreset preset = null;
+        String chosen = cand != null ? candidateMode(cand.path, cand.size) : "";
+        if (chosen == null || chosen.isEmpty()) {
+            if (cand != null && cand.folderKey != null) {
+                for (FolderEntry f : folders()) {
+                    if (f.key().equals(cand.folderKey)) { chosen = f.mode; break; }
                 }
             }
         }
+        if (chosen != null && !chosen.isEmpty()) {
+            CustomPreset named = presetForMode(chosen);
+            if (named != null) {
+                m = CompressPlanner.Mode.CUSTOM;
+                preset = named;
+            } else {
+                try { m = CompressPlanner.Mode.valueOf(chosen); } catch (Exception ignored) {}
+            }
+        }
+        if (preset == null && m == CompressPlanner.Mode.CUSTOM) preset = activePreset();
         return decorate(CompressPlanner.plan(cand != null ? cand.probe : null,
-                cand != null ? cand.size : 0, m, percent(), targetMb()));
+                cand != null ? cand.size : 0, m, percent(), targetMb(), preset), preset);
     }
 
     // ---- folders ------------------------------------------------------------
