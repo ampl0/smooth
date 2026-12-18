@@ -246,16 +246,65 @@ text is remapped by the guest IME (digits survive), and a Spinner inside
 an `AlertDialog` dismisses the dialog instead of opening its popup — use
 `click_text` on top-level labels and code review for in-dialog lists.
 
-## 10. Release shape from v1.3.0 on
+## 10. Reproducing v1.3.1 (encoder input path)
+
+The host-test class list gained `EncoderDiagnostics` (pure, no `android.*`):
+
+```bash
+javac -nowarn -d /tmp/hc \
+  app/src/main/java/app/smooth/{VideoProbe,ScanEngine,Ledger,CompressPlanner,CustomPreset,FolderEntry,EncoderDiagnostics}.java \
+  tools/host-test/TestMain.java
+java -Dfixtures=$PWD/tools/host-test/fixtures -cp /tmp/hc app.smooth.TestMain
+# expect: passed=49 failed=0
+```
+
+Compile the `android.media` side against the SDK (note `-cp`, not
+`-bootclasspath` — the latter hides `LambdaMetafactory` and breaks lambdas):
+
+```bash
+javac -nowarn -cp $ANDROID_HOME/platforms/android-34/android.jar \
+  -d /tmp/cc app/src/main/java/app/smooth/{Transcoder,EncoderDiagnostics,...}.java
+```
+
+What to read in `Transcoder.java` when auditing the fix:
+
+| Area | Invariant |
+|---|---|
+| decode loop (~705-783) | feed whenever `decoder.getOutputImage(oi) != null`; `bi.size` is not a gate |
+| `feedEncoder` (~885) | try `getInputImage()` first; on null write I420/NV12 bytes (`w*h*3/2`) |
+| `configureEncoder` | input colour format from `getCapabilitiesForType(mime).colorFormats`, order flexible → semi-planar → planar |
+| `drainEncoder` | muxer starts on the first real sample if `INFO_OUTPUT_FORMAT_CHANGED` never came, but only when `csd-0` is already present |
+| flush (~790-815) | 90 s deadline; sets `flushTimedOut` for the diagnostic |
+| failure text | `EncoderDiagnostics.noFramesMessage(...)`; keeps the `encoder produced no frames` prefix so the one-shot retry still matches |
+
+Guest reproduction is **not possible** for this bug: the guest image has
+no `media.extractor` service, so every compress fails at
+`extractor: Failed to instantiate extractor.` before an encoder exists.
+The guest run is therefore a launch/regression check only:
+
+```bash
+$P cmd click_text "reel-download.mp4"; sleep 2
+$P cmd click_text "Compress now"; sleep 6
+tail -2 /home/pengu/.local/share/pengudroid/data/app.smooth/files/ledger.txt
+# FAILED ... extractor: Failed to instantiate extractor.
+```
+
+Real verification: on a phone, run one compression and read History (or
+logcat, tag `Smooth`). The new failure line contains
+`fed=` / `out=` / `muxStarted=` / `flushTimedOut=`:
+`fed=0` → decoder side; `fed>0, out=0` → encoder accepted frames and
+stayed silent; `out>0, muxStarted=false` → muxer never started.
+
+## 11. Release shape from v1.3.0 on
 
 ```bash
 cd app/build/outputs/apk/release
 sha256sum *.apk > SHA256SUMS.txt
-gh release create v1.3.0 ./*.apk ./SHA256SUMS.txt \
-  --title "Smooth v1.3.0" --notes-file RELEASE_NOTES_130.md
+gh release create v1.3.1 ./*.apk ./SHA256SUMS.txt \
+  --title "Smooth v1.3.1" --notes-file RELEASE_NOTES_131.md
 ```
 
 Do **not** attach screenshots: they live in `docs/SCREENSHOTS.md`
 (gallery) and `test-evidence/` (raw frames). Verify with
-`gh release view v1.3.0 --json assets` (3 assets) and
+`gh release view v1.3.1 --json assets` (3 assets) and
 `curl -sI https://github.com/ampl0/smooth/releases/latest` (302).

@@ -48,7 +48,24 @@ demo clip:
 5. **History** remembers every compression, failure, skip — and every file
    you delete from there stays as a tombstone entry.
 
-## What's new in 1.3.0
+## What's new in 1.3.1
+
+- **"encoder produced no frames" fix.** v1.3.0's retry only changed
+  encoder tuning and the report came back identical, so 1.3.1 fixes the
+  input path: every decoded `Image` is fed (no more `size > 0` gate), the
+  encoder's input colour format is negotiated with the codec
+  (flexible → semi-planar → planar) with an I420/NV12 byte-buffer
+  fallback, and the muxer starts from the first real sample when
+  `INFO_OUTPUT_FORMAT_CHANGED` never arrives.
+- **Conclusive failure text.** History now records the encoder name/mime,
+  colour format, dimensions, bitrate, fps, pass, frames fed, frames
+  muxed, muxer state and output bytes, e.g.
+  `encoder produced no frames [c2.qti.avc.encoder video/avc flexible
+  1280x720 @2000000bps fps=30 pass=0 fed=0 out=0 muxStarted=false …]`.
+- **49 host checks** (was 38): the pure encoder logic lives in
+  `EncoderDiagnostics.java` so it is testable off-device.
+
+### Earlier: 1.3.0
 
 - **Named custom presets.** Settings → *Custom presets* → **New preset**:
   give it a name and choose a **resolution cap**, **video bitrate**,

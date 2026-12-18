@@ -4,14 +4,20 @@ import android.graphics.Rect;
 import android.media.Image;
 import android.media.MediaCodec;
 import android.media.MediaCodecInfo;
+import android.media.MediaCodecList;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
 import android.media.MediaMuxer;
 import android.util.Log;
+import android.view.Surface;
 
 import java.io.File;
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -57,6 +63,20 @@ public final class Transcoder {
     private int framesEncoded = 0;
     private final MediaCodec.BufferInfo encBi = new MediaCodec.BufferInfo();
 
+    // v1.3.1: encoder input path + diagnostics. The colour format is now
+    // negotiated with the encoder instead of assuming flexible YUV, and the
+    // failure message carries enough state to tell the two "no frames" causes
+    // apart (nothing decoded vs. encoder silent).
+    private int colorFormat = EncoderDiagnostics.CF_FLEXIBLE;
+    private boolean imageInput = true;
+    private String encName = "?";
+    private String encMimeUsed = "?";
+    private int encPass = 0;
+    private int framesOut = 0;
+    private int dstW, dstH, outFps;
+    private boolean flushTimedOut = false;
+    private boolean muxFallbackLogged = false;
+
     public Transcoder(AtomicBoolean cancelFlag, Listener listener) {
         this.cancel = cancelFlag != null ? cancelFlag : new AtomicBoolean(false);
         this.listener = listener;
@@ -79,25 +99,71 @@ public final class Transcoder {
             first = false;
             if (ei == MediaCodec.INFO_TRY_AGAIN_LATER) return false;
             if (ei == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                if (!muxStarted) {
-                    muxVideo = muxer.addTrack(enc.getOutputFormat());
-                    if (pendingAudioFormat != null) {
-                        try { muxAudio = muxer.addTrack(pendingAudioFormat); } catch (Exception e) { muxAudio = -1; }
-                        pendingAudioFormat = null;
-                    }
-                    muxer.start();
-                    muxStarted = true;
-                    log("muxer started");
+                try {
+                    startMuxer();
+                } catch (Exception e) {
+                    throw new IllegalStateException("muxer start failed: " + e.getMessage(), e);
                 }
             } else if (ei >= 0) {
-                if (encBi.size > 0 && muxStarted && (encBi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
-                    muxer.writeSampleData(muxVideo, enc.getOutputBuffer(ei), encBi);
-                    framesEncoded++;
+                if (encBi.size > 0 && (encBi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
+                    framesOut++;
+                    // Some encoders hand out samples before (or without) an
+                    // INFO_OUTPUT_FORMAT_CHANGED callback. Start the muxer from
+                    // the output format on the first real sample - but only if
+                    // it already carries codec config, otherwise the file would
+                    // have a track nobody can decode.
+                    if (!muxStarted) {
+                        try {
+                            startMuxer(true);
+                        } catch (Exception e) {
+                            if (!muxFallbackLogged) {
+                                muxFallbackLogged = true;
+                                log("muxer start from first sample deferred: " + e.getMessage());
+                            }
+                        }
+                    }
+                    if (muxStarted) {
+                        muxer.writeSampleData(muxVideo, enc.getOutputBuffer(ei), encBi);
+                        framesEncoded++;
+                    }
                 }
                 enc.releaseOutputBuffer(ei, false);
                 if ((encBi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) return true;
             }
         }
+    }
+
+    /**
+     * Add the video track (plus the pending audio track) and start the muxer.
+     * When called from a sample rather than from INFO_OUTPUT_FORMAT_CHANGED,
+     * the output format must already contain codec config; otherwise there is
+     * nothing valid to mux yet.
+     */
+    private void startMuxer() throws Exception {
+        startMuxer(false);
+    }
+
+    private void startMuxer(boolean fromSample) throws Exception {
+        if (muxStarted) return;
+        MediaFormat of = enc.getOutputFormat();
+        if (fromSample && !of.containsKey("csd-0")) {
+            throw new IllegalStateException("output format has no codec config yet");
+        }
+        muxVideo = muxer.addTrack(of);
+        if (pendingAudioFormat != null) {
+            try {
+                muxAudio = muxer.addTrack(pendingAudioFormat);
+            } catch (Exception e) {
+                muxAudio = -1;
+            }
+            pendingAudioFormat = null;
+        }
+        muxer.start();
+        muxStarted = true;
+        String mime = of.containsKey(MediaFormat.KEY_MIME) ? of.getString(MediaFormat.KEY_MIME) : "?";
+        log("muxer started (" + mime + " "
+                + (of.containsKey(MediaFormat.KEY_WIDTH) ? of.getInteger(MediaFormat.KEY_WIDTH) : -1) + "x"
+                + (of.containsKey(MediaFormat.KEY_HEIGHT) ? of.getInteger(MediaFormat.KEY_HEIGHT) : -1) + ")");
     }
 
     private MediaFormat pendingAudioFormat;
@@ -158,38 +224,88 @@ public final class Transcoder {
         return f;
     }
 
+    private static MediaCodecInfo.CodecCapabilities capsFor(MediaCodec e, String mime) {
+        try {
+            return e.getCodecInfo().getCapabilitiesForType(mime);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Pick the encoder input colour format from what the codec advertises.
+     * Flexible YUV is best (Image input, no packing or stride guessing), then
+     * semi-planar (NV12-style), then planar (I420). When the codec lists
+     * nothing usable we still ask for flexible - the diagnostics then carry
+     * the advertised list so the next report says why.
+     */
+    static int pickColorFormat(MediaCodecInfo.CodecCapabilities cc) {
+        if (cc == null || cc.colorFormats == null || cc.colorFormats.length == 0)
+            return EncoderDiagnostics.CF_FLEXIBLE;
+        return EncoderDiagnostics.pickColorFormat(cc.colorFormats);
+    }
+
+    static String colorFormatName(int cf) {
+        return EncoderDiagnostics.colorFormatName(cf);
+    }
+
+    private static String colorFormatList(MediaCodecInfo.CodecCapabilities cc) {
+        return cc == null ? "none" : EncoderDiagnostics.colorFormatList(cc.colorFormats);
+    }
+
     /**
      * Configure the video encoder (H.264, or HEVC when the plan asks for it
-     * and the device has an encoder for it). Near-lossless tries
-     * constant-quality mode; balanced/resolution modes try variable bitrate
-     * with the plan bitrate as ceiling; Gentle asks for the lowest encoder
-     * complexity. Failures fall back through plain-bitrate tries, and HEVC
-     * falls back to H.264 before giving up.
+     * and the device has an encoder for it). Pass 0 uses the rich config
+     * (constant-quality or variable bitrate, gentle complexity). Pass 1 is a
+     * strict plain CBR config, on H.264 Baseline when the codec is H.264
+     * (Baseline forbids B-frames, the most conservative shape a device
+     * encoder supports). The input colour format is negotiated with the codec
+     * rather than assumed to be flexible.
      */
-    private MediaCodec configureEncoder(int dstW, int dstH, int fps, CompressPlanner.Plan plan, boolean plain) throws Exception {
+    private MediaCodec configureEncoder(int dstW, int dstH, int fps, CompressPlanner.Plan plan, int pass) throws Exception {
         String wantMime = plan.outputMime == null || plan.outputMime.isEmpty() ? "video/avc" : plan.outputMime;
-        String[] tries = "video/hevc".equals(wantMime)
-                ? new String[]{"video/hevc", "video/hevc", "video/avc"}
-                : new String[]{"video/avc", "video/avc"};
+        String[] tries;
+        if ("video/hevc".equals(wantMime)) tries = new String[]{"video/hevc", "video/hevc", "video/avc"};
+        else tries = new String[]{"video/avc", "video/avc"};
         for (int attempt = 0; attempt < tries.length; attempt++) {
             String encMime = tries[attempt];
-            // In plain mode we skip CQ/VBR/quality/complexity extras and use a
-            // strict CBR bitrate only - the fallback used when a first pass
-            // configured fine but produced no output (some device encoders
-            // mis-handle the flexible/extras combination).
-            boolean extras = attempt == 0 && !plain;
-            MediaCodec e = MediaCodec.createEncoderByType(encMime);
+            boolean extras = attempt == 0 && pass == 0;
+            MediaCodec e;
+            try {
+                e = MediaCodec.createEncoderByType(encMime);
+            } catch (Exception ex) {
+                log("encoder create (" + encMime + ") failed: " + ex.getMessage());
+                if (attempt == tries.length - 1) throw ex;
+                continue;
+            }
+            MediaCodecInfo.CodecCapabilities cc = capsFor(e, encMime);
+            int cf = pickColorFormat(cc);
             MediaFormat efmt = MediaFormat.createVideoFormat(encMime, dstW, dstH);
-            efmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+            efmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, cf);
             efmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             efmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
             boolean cq = false;
-            if (extras) {
-                MediaCodecInfo.EncoderCapabilities caps = null;
+            if (pass >= 1) {
+                // Plain path: strict CBR, realtime priority, nothing optional.
+                efmt.setInteger(MediaFormat.KEY_BIT_RATE, plan.videoBitrate);
+                MediaCodecInfo.EncoderCapabilities ec = cc != null ? cc.getEncoderCapabilities() : null;
                 try {
-                    MediaCodecInfo.CodecCapabilities cc = e.getCodecInfo().getCapabilitiesForType(encMime);
-                    if (cc != null) caps = cc.getEncoderCapabilities();
+                    if (ec != null && ec.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR))
+                        efmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
                 } catch (Exception ignored) {}
+                try { efmt.setInteger(MediaFormat.KEY_PRIORITY, 0); } catch (Exception ignored) {}
+                log("encoder: plain CBR " + dstW + "x" + dstH + " @" + plan.videoBitrate + " bps (" + encMime + ")");
+            }
+            if (pass >= 1 && "video/avc".equals(encMime)) {
+                // Baseline forbids B-frames; the most conservative H.264 shape.
+                try {
+                    efmt.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
+                    efmt.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel41);
+                } catch (Exception ignored) {}
+                log("encoder: baseline profile, no B-frames (" + encMime + ")");
+            }
+            if (extras) {
+                MediaCodecInfo.EncoderCapabilities caps = cc != null ? cc.getEncoderCapabilities() : null;
                 try {
                     if (plan.preferCq && caps != null && caps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ)) {
                         efmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ);
@@ -220,10 +336,20 @@ public final class Transcoder {
             try {
                 e.configure(efmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
                 e.start();
+                this.colorFormat = cf;
+                this.imageInput = cf == EncoderDiagnostics.CF_FLEXIBLE;
+                this.encName = e.getName();
+                this.encMimeUsed = encMime;
+                this.encPass = pass;
+                log("encoder: " + e.getName() + " · " + encMime + " · " + colorFormatName(cf) + " (" + cf + ")"
+                        + " · " + dstW + "x" + dstH + " fps=" + fps
+                        + " · advertised [" + colorFormatList(cc) + "]"
+                        + " · pass " + pass);
                 if (!encMime.equals(wantMime)) log("encoder: fell back to H.264");
                 return e;
             } catch (Exception ex) {
-                log("encoder configure (" + encMime + ") attempt " + attempt + " failed: " + ex.getMessage());
+                log("encoder configure (" + encMime + ", " + colorFormatName(cf) + ") attempt " + attempt
+                        + " failed: " + ex.getMessage());
                 try { e.release(); } catch (Exception ignored) {}
                 if (attempt == tries.length - 1) throw ex;
                 // retry: plain bitrate, then H.264
@@ -448,7 +574,7 @@ public final class Transcoder {
             // once with the conservative plain-CBR config. Some device encoders
             // (and unusual colour-format/tuning combinations) silently never
             // emit output on the first, "richer" configuration.
-            if (e.getMessage() == null || !e.getMessage().contains("encoder produced no frames")) throw e;
+            if (!EncoderDiagnostics.shouldRetry(e.getMessage())) throw e;
         }
         log("no frames on first pass - retrying with plain-CBR encoder config");
         return transcodeOnce(in, out, plan, true); // exactly one fallback pass
@@ -492,6 +618,7 @@ public final class Transcoder {
             res.width = dstW; res.height = dstH;
             int outFps = srcFps;
             if (plan.fpsCap > 0 && plan.fpsCap < outFps) outFps = plan.fpsCap;
+            this.dstW = dstW; this.dstH = dstH; this.outFps = outFps;
             log("target " + dstW + "x" + dstH + " @" + plan.videoBitrate + " bps fps=" + outFps
                     + (plan.preferCq ? " (CQ preferred)" : "") + (plan.gentle ? " (gentle)" : ""));
 
@@ -554,7 +681,7 @@ public final class Transcoder {
             dec.configure(vfmt, null, null, 0);
             dec.start();
 
-            enc = configureEncoder(dstW, dstH, outFps, plan, plainEncoder);
+            enc = configureEncoder(dstW, dstH, outFps, plan, plainEncoder ? 1 : 0);
 
             File muxTarget = videoTmp != null ? videoTmp : out;
             muxer = new MediaMuxer(muxTarget.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
@@ -562,6 +689,9 @@ public final class Transcoder {
                 try { muxer.setOrientationHint(rotation); } catch (Exception ignored) {}
             }
             framesEncoded = 0;
+            framesOut = 0;
+            flushTimedOut = false;
+            muxFallbackLogged = false;
             muxVideo = -1; muxAudio = -1; muxStarted = false;
             if (audioFmt == null) pendingAudioFormat = null;
 
@@ -606,9 +736,24 @@ public final class Transcoder {
                 if (oi == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || oi < 0) continue;
 
                 boolean eosFrame = (bi.flags & MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0;
-                if (bi.size > 0) {
-                    Image src = dec.getOutputImage(oi);
-                    if (src == null) throw new IOException("decoder produced no image");
+                // v1.3.1: the Image-mode decoder is the source of truth. Some
+                // devices report bi.size == 0 for perfectly valid output
+                // buffers, and the old "bi.size > 0" gate then fed the encoder
+                // nothing at all - which surfaced as "encoder produced no
+                // frames" on every file. Trust the image, not the size field.
+                Image src = null;
+                try {
+                    src = dec.getOutputImage(oi);
+                } catch (Exception e) {
+                    log("decoder getOutputImage: " + e.getMessage());
+                }
+                if (framesDecoded < 4) {
+                    log("decoded frame " + framesDecoded + ": size=" + bi.size
+                            + " flags=0x" + Integer.toHexString(bi.flags)
+                            + " pts=" + bi.presentationTimeUs
+                            + " image=" + (src != null));
+                }
+                if (src != null) {
                     int ei = -1;
                     int tries = 0;
                     while (ei < 0) {
@@ -618,10 +763,7 @@ public final class Transcoder {
                         drainEncoder(3000);
                         if (++tries > 40) throw new IOException("encoder input starved (device encoder unresponsive)");
                     }
-                    Image dst = enc.getInputImage(ei);
-                    if (dst == null) throw new IOException("encoder input image unavailable");
-                    copyScaled(src, dst, dstW, dstH);
-                    enc.queueInputBuffer(ei, 0, 0, bi.presentationTimeUs, 0);
+                    feedEncoder(src, ei, bi.presentationTimeUs);
                     framesDecoded++;
                     res.frames = framesDecoded;
 
@@ -632,10 +774,17 @@ public final class Transcoder {
                         listener.onProgress(Math.min(1.0, (double) bi.presentationTimeUs / durationUs),
                                 bi.presentationTimeUs, durationUs);
                     }
+                } else if (bi.size > 0) {
+                    throw new IOException("decoder produced no image");
                 }
                 dec.releaseOutputBuffer(oi, false);
                 drainEncoder(0);
                 if (eosFrame) decFinished = true;
+            }
+
+            if (framesDecoded == 0) {
+                throw new IOException("decoder reached end of stream without a usable image ("
+                        + vmime + " " + srcW + "x" + srcH + ")");
             }
 
             // flush remaining audio, then encoder EOS
@@ -656,7 +805,10 @@ public final class Transcoder {
                 if (System.currentTimeMillis() > flushDeadline) break;
                 if (drainEncoder(4000)) { flushed = true; break; }
             }
-            if (!flushed) log("encoder flush ended without EOS after 90s (frames=" + framesEncoded + ")");
+            if (!flushed) {
+                flushTimedOut = true;
+                log("encoder flush ended without EOS after 90s (frames=" + framesEncoded + ")");
+            }
             if (muxStarted) pumpAudio(Long.MAX_VALUE);
             if (muxStarted) {
                 try { muxer.stop(); } catch (Exception e) { log("muxer stop: " + e.getMessage()); }
@@ -689,7 +841,17 @@ public final class Transcoder {
 
             res.outBytes = out.length();
             res.frames = framesEncoded;
-            if (framesEncoded == 0 || res.outBytes <= 0) throw new IOException("encoder produced no frames");
+            if (framesEncoded == 0 || res.outBytes <= 0) {
+                // The message keeps its historic prefix (transcode() matches on
+                // it for the one-shot plain-CBR retry) and adds every number
+                // that tells the two failure shapes apart: fed=0 means the
+                // decoder side produced nothing usable, fed>0 means the
+                // encoder took frames and stayed silent.
+                throw new IOException(EncoderDiagnostics.noFramesMessage(
+                        encName, encMimeUsed, colorFormat, dstW, dstH,
+                        plan.videoBitrate, outFps, encPass,
+                        framesDecoded, framesOut, muxStarted, flushTimedOut, res.outBytes));
+            }
             return res;
         } catch (Cancelled c) {
             cleanup(dec, exV);
@@ -712,6 +874,79 @@ public final class Transcoder {
         try { if (muxer != null) { muxer.release(); muxer = null; } } catch (Exception ignored) {}
         try { exV.release(); } catch (Exception ignored) {}
         try { if (exA != null) { exA.release(); exA = null; } } catch (Exception ignored) {}
+    }
+
+    /**
+     * Hand one decoded image to the encoder. Prefers Image input (flexible
+     * YUV); if the codec refuses it, falls back to writing I420/NV12 bytes
+     * into the input ByteBuffer. A null Image from getInputImage is a real
+     * device behaviour, not an error, so it is not fatal any more.
+     */
+    private void feedEncoder(Image src, int ei, long ptsUs) throws IOException {
+        if (imageInput) {
+            Image dst = null;
+            try {
+                dst = enc.getInputImage(ei);
+            } catch (Exception e) {
+                log("encoder getInputImage: " + e.getMessage());
+            }
+            if (dst != null) {
+                copyScaled(src, dst, dstW, dstH);
+                enc.queueInputBuffer(ei, 0, 0, ptsUs, 0);
+                return;
+            }
+            log("encoder has no input Image; switching to byte-buffer input ("
+                    + colorFormatName(colorFormat) + ")");
+            imageInput = false;
+        }
+        ByteBuffer buf = enc.getInputBuffer(ei);
+        int need = dstW * dstH * 3 / 2;
+        if (buf == null) throw new IOException("encoder input buffer unavailable");
+        if (buf.capacity() < need) {
+            throw new IOException("encoder input buffer too small: " + buf.capacity() + " < " + need);
+        }
+        writeYuv(src, buf, dstW, dstH, colorFormat == EncoderDiagnostics.CF_SEMIPLANAR);
+        enc.queueInputBuffer(ei, 0, need, ptsUs, 0);
+    }
+
+    /**
+     * Nearest-neighbour scale from a decoded Image into a contiguous YUV420
+     * encoder input buffer (I420, or NV12 when semiPlanar). Used only when the
+     * encoder does not accept Image input.
+     */
+    static void writeYuv(Image src, ByteBuffer out, int w, int h, boolean semiPlanar) {
+        Rect sc = src.getCropRect();
+        Image.Plane[] sp = src.getPlanes();
+        if (sp.length < 3) return;
+        int cw = Math.max(1, w / 2), ch = Math.max(1, h / 2);
+        out.clear();
+        int yOff = 0, cOff = w * h;
+        for (int y = 0; y < h; y++) {
+            int sy = sc.top + (int) ((long) y * sc.height() / h);
+            int srow = sy * sp[0].getRowStride();
+            for (int x = 0; x < w; x++) {
+                int sx = sc.left + (int) ((long) x * sc.width() / w);
+                out.put(yOff + y * w + x, sp[0].getBuffer().get(srow + sx * sp[0].getPixelStride()));
+            }
+        }
+        for (int y = 0; y < ch; y++) {
+            int sy = sc.top / 2 + (int) ((long) y * Math.max(1, sc.height() / 2) / ch);
+            int srowU = sy * sp[1].getRowStride();
+            int srowV = sy * sp[2].getRowStride();
+            for (int x = 0; x < cw; x++) {
+                int sx = sc.left / 2 + (int) ((long) x * Math.max(1, sc.width() / 2) / cw);
+                byte u = sp[1].getBuffer().get(srowU + sx * sp[1].getPixelStride());
+                byte v = sp[2].getBuffer().get(srowV + sx * sp[2].getPixelStride());
+                if (semiPlanar) {
+                    int o = cOff + y * cw * 2 + x * 2;
+                    out.put(o, u);
+                    out.put(o + 1, v);
+                } else {
+                    out.put(cOff + y * cw + x, u);
+                    out.put(cOff + cw * ch + y * cw + x, v);
+                }
+            }
+        }
     }
 
     /** Nearest-neighbour YUV420 Image-to-Image scale (handles planar/semi-planar strides). */

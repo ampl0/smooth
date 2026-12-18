@@ -398,3 +398,49 @@ of opening its popup.
 Release v1.3.0 ships **APKs + `SHA256SUMS.txt` only**. Screenshots moved
 to `docs/SCREENSHOTS.md` in the repo, which keeps release pages small and
 the evidence versioned with the code.
+
+## 13. v1.3.1 — the "no frames" bug that survived a retry
+
+v1.3.0 added a plain-CBR retry and the user reported the same failure
+again. That is the useful kind of bug report: it says the *symptom* is
+stable and the previous theory was incomplete. Reading the code with the
+report in hand, the retry was almost certainly re-running the same broken
+input path, because the two most likely causes live **before** encoder
+tuning:
+
+- **A gate on `bi.size`.** The decoder loop only fed the encoder when the
+  output `BufferInfo.size > 0`. Some Image-mode decoders report size 0
+  for perfectly valid output images, so every frame was dropped and the
+  encoder legitimately produced nothing. The loop now trusts
+  `getOutputImage()`: if an image exists, it is fed, whatever `size` says.
+- **An assumed colour format.** The encoder was configured with
+  `COLOR_FormatYUV420Flexible` unconditionally and `getInputImage()` was
+  assumed to work. Now the format is negotiated from
+  `getCapabilitiesForType(mime).colorFormats` (flexible → semi-planar →
+  planar) and, if the encoder still refuses Image input, frames are
+  written as contiguous I420/NV12 bytes into the input buffer instead.
+- **A muxer that waited for a callback.** `INFO_OUTPUT_FORMAT_CHANGED`
+  was the only way to start the muxer, so an encoder that emitted samples
+  without that callback lost all of them. `drainEncoder` now starts the
+  muxer from the first real sample (only when the output format already
+  carries codec config, so the file stays decodable).
+
+Because guessing is expensive on someone else's phone, the failure text
+now carries the state that separates the two remaining shapes: encoder
+name and mime, negotiated colour format, dimensions, bitrate, fps, pass,
+frames decoded (`fed`), frames handed to the muxer (`out`), whether the
+muxer started, whether the 90 s flush timed out, and output bytes. A new
+`"decoder reached end of stream without a usable image"` error keeps the
+decoder-side failure distinct from the encoder-side one.
+
+The pure parts of that decision — colour-format preference, the
+diagnostic string, and the retry contract (only the historic
+`"encoder produced no frames"` prefix retries) — moved into
+`EncoderDiagnostics.java` so the host JVM can test every branch. That is
+how the suite went 38 → 49 checks without an Android device.
+
+Honest status: the guest still dies in `media.extractor` before any
+encoder exists, so v1.3.1 is compile-verified, host-tested where testable
+and review-verified where it touches `android.media`. The next real
+device report will include `fed=`/`out=`, which makes the remaining cause
+unambiguous instead of a guess.

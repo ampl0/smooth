@@ -251,6 +251,36 @@ Guest automation limits hit again: `cmd text` remaps keycodes through
 Evidence: test-evidence/v13-*.png; gallery in docs/SCREENSHOTS.md.
 ```
 
+## v1.3.1 (encoder input path, muxer safety net, conclusive diagnostics)
+
+```
+Host: 49/49 PASS (test-evidence/host-test.txt; the 11 new checks cover
+  EncoderDiagnostics: colour-format preference flexible > semi-planar >
+  planar, empty/unknown lists, format names/lists, the no-frames message
+  keeping its historic prefix and carrying encoder/mime/format/dims/
+  bitrate/fps/pass/fed/out/muxStarted/bytes, and the retry contract
+  firing only on that prefix).
+Static: triage on the final APK — package app.smooth, version 1.3.1 (6),
+  65 dex classes, min 26 / target 34, 1 activity, 2 services, 1 provider,
+  still NO android.permission.INTERNET, 16.6 ms.
+Guest (final v1.3.1 APK, same seeded prefs + demo watch folder):
+  Home renders ("0 B saved yet", "Waiting to shrink 1 · 5.8 MB",
+  "reel-download.mp4 → ~2.0 MB (−65%)"); detail dialog opens; Compress
+  now still fails with "extractor: Failed to instantiate extractor." —
+  identical to v1.3.0, i.e. the guest never reaches the encoder, so the
+  changed encoder path is not exercised here.
+  History shows "0 compressed · 2 failed" and the FAILED ledger lines.
+  This is a launch/regression check, not proof of the fix.
+Encoder "no frames": still NOT guest-exercisable (no media.extractor
+  service in the guest image). The v1.3.1 changes are host-tested where
+  they are pure (colour-format choice, retry contract, message shape) and
+  review-verified where they touch android.media (feed every decoded
+  Image, byte-buffer I420/NV12 fallback, muxer start from the first real
+  sample, 90 s flush flag). Real verification needs a phone whose logcat
+  shows the new "[encoder ... fed=... out=...]" line.
+Evidence: test-evidence/v131-*.png.
+```
+
 ## Layer 4: real device (not done here)
 
 Actual transcode quality/speed, SAF write-back + delete, preset-folder

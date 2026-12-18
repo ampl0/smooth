@@ -36,5 +36,16 @@ PASS preset labels specific  720p (1280px) · 1.5 Mbps · H.264
 PASS preset labels auto  Original · Auto (from source) · HEVC
 PASS fitDims portrait 1080x1920 cap1280  720x1280
 PASS fitDims never upscales  320x240
+PASS colour format prefers flexible  flexible wins over planar/semi-planar
+PASS colour format falls back to semi-planar  no flexible -> NV12
+PASS colour format falls back to planar  I420 when that is all
+PASS colour format empty -> flexible  empty list
+PASS colour format unknown -> flexible  0x7f000789 only
+PASS colour format names  names
+PASS colour format list  list
+PASS no-frames message keeps retry prefix  encoder produced no frames [c2.qti.avc.encoder video/avc flexible 1280x720 @2000000bps fps=30 pass=0 fed=0 out=0 muxStarted=false flushTimedOut=false bytes=0]
+PASS no-frames message carries diagnostics  all fields present
+PASS retry ignores non-encoder failures  only the no-frames string retries
+PASS retry fires when frames were fed but not muxed  fed=240 out=0
 ----
-passed=38 failed=0
+passed=49 failed=0

@@ -41,6 +41,21 @@ Notes on what these frames do and do not prove:
   taps (the dialog dismisses instead); those are covered by code review +
   the host planner tests, not by a screenshot.
 
+## v1.3.1 — encoder input fix (launch + regression frames)
+
+| Home — v1.3.1 build | Plan dialog | History after a guest compress |
+|---|---|---|
+| <img src="../test-evidence/v131-home.png" width="240"> | <img src="../test-evidence/v131-plan-dialog.png" width="240"> | <img src="../test-evidence/v131-history.png" width="240"> |
+| Same UI, version 1.3.1 (6). | Plan unchanged. | `0 compressed · 2 failed` — guest extractor limit. |
+
+These frames are a **regression check**, not proof of the fix: the guest
+still fails in `media.extractor` before any encoder is created, so the
+changed encoder input path cannot run there. The v1.3.1 logic that can
+be tested without a device (colour-format preference, diagnostic text,
+retry contract) is covered by the 49 host checks in
+`test-evidence/host-test.txt`; the `android.media` wiring is
+review-verified and labelled that way in `TESTING.md`.
+
 ## v1.2.0 — audio re-encode, HEVC/VBR, auto-watch
 
 <img src="../test-evidence/v12-settings.png" width="240">

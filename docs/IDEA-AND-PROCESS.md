@@ -226,6 +226,38 @@ belong next to the code that produced them, so they live in
 `docs/SCREENSHOTS.md` and `test-evidence/`, and release assets stay
 APKs + checksums.
 
+## v1.3.1 design notes — debug before tuning
+
+When a retry does not change a symptom, the retry is not the fix: it is
+evidence that the failure happens earlier than assumed. The v1.3.0 retry
+changed encoder *tuning*; the report came back identical, so v1.3.1 went
+after the *input path* instead.
+
+**Three rules that shaped this version.**
+
+1. **Trust the image, not the metadata.** `BufferInfo.size` is advisory
+   on some decoders; a decoded `Image` is not. Feed the encoder whenever
+   an image exists.
+2. **Ask the codec, don't assume.** Encoder input colour format comes
+   from `getCapabilitiesForType(mime).colorFormats`, with a byte-buffer
+   I420/NV12 writer when `getInputImage()` is null.
+3. **Never lose a frame to a missing callback.** If
+   `INFO_OUTPUT_FORMAT_CHANGED` never arrives, start the muxer from the
+   first sample whose format already has codec config.
+
+**Make the next report conclusive.** The failure string keeps its
+historic `"encoder produced no frames"` prefix (so the one-shot retry
+still matches) and appends encoder name/mime, colour format, dimensions,
+bitrate, fps, pass, `fed=`, `out=`, `muxStarted=`, `flushTimedOut=` and
+output bytes. Decoder-side failures get their own message so they are
+never confused with encoder silence.
+
+**Test the decision, not the device.** The pure logic — colour-format
+preference, diagnostic formatting, retry predicate — lives in
+`EncoderDiagnostics.java`, outside `android.*`, and is covered by 11 new
+host checks (38 → 49). The `android.media` wiring is review-verified and
+said to be so; the guest still cannot reach an encoder.
+
 ## Credits
 
 Development method and docs/testing patterns: [`ampl0/cleanvoice`](https://github.com/ampl0/cleanvoice)

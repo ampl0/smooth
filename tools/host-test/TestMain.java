@@ -9,7 +9,7 @@ import java.util.List;
  * CompressPlanner). No Android classes. Run:
  *
  *   javac -d /tmp/hostcheck/classes \
- *     app/src/main/java/app/smooth/{VideoProbe,ScanEngine,Ledger,CompressPlanner,FolderEntry}.java \
+ *     app/src/main/java/app/smooth/{VideoProbe,ScanEngine,Ledger,CompressPlanner,FolderEntry,EncoderDiagnostics}.java \
  *     tools/host-test/TestMain.java
  *   java -Dfixtures=$PWD/tools/host-test/fixtures -cp /tmp/hostcheck/classes app.smooth.TestMain
  */
@@ -201,6 +201,49 @@ public final class TestMain {
         check("fitDims portrait 1080x1920 cap1280", fit[0] == 720 && fit[1] == 1280, fit[0] + "x" + fit[1]);
         int[] fitSmall = CompressPlanner.fitDims(320, 240, 1280);
         check("fitDims never upscales", fitSmall[0] == 320 && fitSmall[1] == 240, fitSmall[0] + "x" + fitSmall[1]);
+
+        // ---- v1.3.1 encoder diagnostics (pure int[] logic, no android.*)
+        check("colour format prefers flexible",
+                EncoderDiagnostics.pickColorFormat(new int[]{19, 21, 0x7F420888}) == 0x7F420888,
+                "flexible wins over planar/semi-planar");
+        check("colour format falls back to semi-planar",
+                EncoderDiagnostics.pickColorFormat(new int[]{19, 21}) == 21, "no flexible -> NV12");
+        check("colour format falls back to planar",
+                EncoderDiagnostics.pickColorFormat(new int[]{0x7F000789, 19}) == 19, "I420 when that is all");
+        check("colour format empty -> flexible",
+                EncoderDiagnostics.pickColorFormat(new int[0]) == EncoderDiagnostics.CF_FLEXIBLE, "empty list");
+        check("colour format unknown -> flexible",
+                EncoderDiagnostics.pickColorFormat(new int[]{0x7F000789}) == EncoderDiagnostics.CF_FLEXIBLE,
+                "0x7f000789 only");
+        check("colour format names",
+                EncoderDiagnostics.colorFormatName(EncoderDiagnostics.CF_FLEXIBLE).equals("flexible")
+                        && EncoderDiagnostics.colorFormatName(21).equals("semi-planar")
+                        && EncoderDiagnostics.colorFormatName(19).equals("planar")
+                        && EncoderDiagnostics.colorFormatName(0x7F000789).equals("0x7f000789"), "names");
+        check("colour format list",
+                EncoderDiagnostics.colorFormatList(new int[]{0x7F420888, 21}).equals("flexible,semi-planar")
+                        && EncoderDiagnostics.colorFormatList(null).equals("none"), "list");
+
+        String noFrames = EncoderDiagnostics.noFramesMessage(
+                "c2.qti.avc.encoder", "video/avc", EncoderDiagnostics.CF_FLEXIBLE,
+                1280, 720, 2_000_000, 30, 0, 0, 0, false, false, 0);
+        check("no-frames message keeps retry prefix",
+                noFrames.startsWith(EncoderDiagnostics.NO_FRAMES)
+                        && EncoderDiagnostics.shouldRetry(noFrames), noFrames);
+        check("no-frames message carries diagnostics",
+                noFrames.contains("fed=0") && noFrames.contains("out=0")
+                        && noFrames.contains("1280x720") && noFrames.contains("@2000000bps")
+                        && noFrames.contains("fps=30") && noFrames.contains("pass=0")
+                        && noFrames.contains("muxStarted=false"), "all fields present");
+        check("retry ignores non-encoder failures",
+                !EncoderDiagnostics.shouldRetry("decoder produced no video frames")
+                        && !EncoderDiagnostics.shouldRetry("extractor: Failed to instantiate extractor.")
+                        && !EncoderDiagnostics.shouldRetry(null), "only the no-frames string retries");
+        check("retry fires when frames were fed but not muxed",
+                EncoderDiagnostics.shouldRetry(EncoderDiagnostics.noFramesMessage(
+                        "OMX.qcom.video.encoder.avc", "video/avc", EncoderDiagnostics.CF_SEMIPLANAR,
+                        1920, 1080, 4_000_000, 30, 0, 240, 0, false, true, 0)),
+                "fed=240 out=0");
 
         System.out.println("----");
         System.out.println("passed=" + passed + " failed=" + failed);
