@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'app.smooth'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "app.smooth"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+    }
+
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'x86_64'
+            universalApk false
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // Debug key keeps this test/release build installable everywhere; swap for a
+            // real upload key before publishing to an app store (same as CleanVoice).
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+// No dependencies at all: framework APIs only (MediaCodec/MediaMuxer/SAF via
+// DocumentsContract), like CleanVoice's no-AndroidX approach.
+dependencies {
+}

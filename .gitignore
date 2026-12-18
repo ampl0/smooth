@@ -1,0 +1,14 @@
+*.iml
+.gradle/
+local.properties
+.idea/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+!app/src/main/assets/big-demo.mp4
+
+# Generated host-test fixtures (tools/make_fixtures.sh)
+tools/host-test/fixtures/

@@ -1,0 +1,114 @@
+package app.smooth;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Settings + watched folders, in SharedPreferences (framework only).
+ * Folder list is a small JSON array; everything else is scalar keys.
+ */
+public final class SmoothPrefs {
+    private static final String NAME = "smooth_prefs";
+    private final SharedPreferences sp;
+
+    public SmoothPrefs(Context ctx) {
+        sp = ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE);
+    }
+
+    // ---- shrink settings ---------------------------------------------------
+
+    public CompressPlanner.Mode mode() {
+        try { return CompressPlanner.Mode.valueOf(sp.getString("mode", CompressPlanner.Mode.BALANCED.name())); }
+        catch (Exception e) { return CompressPlanner.Mode.BALANCED; }
+    }
+    public void setMode(CompressPlanner.Mode m) { sp.edit().putString("mode", m.name()).apply(); }
+
+    public int percent() { return sp.getInt("percent", 50); }
+    public void setPercent(int v) { sp.edit().putInt("percent", v).apply(); }
+
+    public int targetMb() { return sp.getInt("target_mb", 10); }
+    public void setTargetMb(int v) { sp.edit().putInt("target_mb", v).apply(); }
+
+    public int minSizeMb() { return sp.getInt("min_mb", 5); }
+    public void setMinSizeMb(int v) { sp.edit().putInt("min_mb", v).apply(); }
+
+    public long minSizeBytes() { return minSizeMb() * 1024L * 1024L; }
+
+    public boolean keepOriginal() { return sp.getBoolean("keep_original", false); }
+    public void setKeepOriginal(boolean v) { sp.edit().putBoolean("keep_original", v).apply(); }
+
+    public boolean autoScan() { return sp.getBoolean("auto_scan", true); }
+    public void setAutoScan(boolean v) { sp.edit().putBoolean("auto_scan", v).apply(); }
+
+    public boolean chargingOnly() { return sp.getBoolean("charging_only", false); }
+    public void setChargingOnly(boolean v) { sp.edit().putBoolean("charging_only", v).apply(); }
+
+    public boolean notifAsked() { return sp.getBoolean("notif_asked", false); }
+    public void setNotifAsked(boolean v) { sp.edit().putBoolean("notif_asked", v).apply(); }
+
+    public long lastScanAt() { return sp.getLong("last_scan_at", 0); }
+    public void setLastScanAt(long v) { sp.edit().putLong("last_scan_at", v).apply(); }
+
+    public boolean firstRunDone() { return sp.getBoolean("first_run_done", false); }
+    public void setFirstRunDone(boolean v) { sp.edit().putBoolean("first_run_done", v).apply(); }
+
+    public CompressPlanner.Plan planFor(VideoProbe probe, long fileSize) {
+        return CompressPlanner.plan(probe, fileSize, mode(), percent(), targetMb());
+    }
+
+    // ---- folders ------------------------------------------------------------
+
+    public List<FolderEntry> folders() {
+        List<FolderEntry> out = new ArrayList<>();
+        String raw = sp.getString("folders", null);
+        if (raw == null) return out;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                FolderEntry f = new FolderEntry();
+                f.type = o.optString("t", FolderEntry.TYPE_FS);
+                f.path = o.optString("p", "");
+                f.label = o.optString("l", "");
+                if (!f.path.isEmpty()) out.add(f);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    public void setFolders(List<FolderEntry> folders) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (FolderEntry f : folders) {
+                JSONObject o = new JSONObject();
+                o.put("t", f.type);
+                o.put("p", f.path);
+                o.put("l", f.label);
+                arr.put(o);
+            }
+            sp.edit().putString("folders", arr.toString()).apply();
+        } catch (Exception ignored) {
+        }
+    }
+
+    public void addFolder(FolderEntry f) {
+        List<FolderEntry> fs = folders();
+        for (FolderEntry x : fs) if (x.key().equals(f.key())) return;
+        fs.add(f);
+        setFolders(fs);
+    }
+
+    public void removeFolder(FolderEntry f) {
+        List<FolderEntry> fs = folders();
+        List<FolderEntry> keep = new ArrayList<>();
+        for (FolderEntry x : fs) if (!x.key().equals(f.key())) keep.add(x);
+        setFolders(keep);
+    }
+}

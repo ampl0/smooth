@@ -1,0 +1,31 @@
+PASS fixtures present  dir=/tmp/opencode/smooth-work/tools/host-test/fixtures
+PASS probe big non-null  size=6130607
+PASS probe big dims 1280x720  1280x720
+PASS probe big duration ~8s  8000ms
+PASS probe big codec avc1  avc1
+PASS probe big audio mp4a  mp4a
+PASS probe big bitrate ~6Mbps  6130 kbps
+PASS probe big rotation 0  rot=0
+PASS probe small 320x240/3s  320x240 3000ms
+PASS probe rotated rotation 90  rot=90 1280x720 display=720x1280
+PASS scan finds 2 big, skips tiny+txt  found=2
+PASS scan sorted by size desc  reel_big.mp4 6130607
+PASS scan probe attached  app.smooth.VideoProbe@14514713
+PASS ledger round-trip count  n=2
+PASS ledger escapes tabs/newlines  /sdcard/Download/weird\tname\nline.mp4
+PASS ledger totalSaved  4230607
+PASS ledger knows() suppresses handled  knows orig=true
+PASS ledger isOurOutput  /sdcard/Download/out.mp4
+PASS ledger tombstone remembers deleted  count=2
+PASS ledger knows() ignores tombstone (re-download resurfaces)  
+PASS plan balanced dims <=1280 long side  1280x720
+PASS plan balanced shrinks  3.0 MB vs 5.8 MB
+PASS plan balanced even dims  1280x720
+PASS plan smaller caps 854  854x480 1.3 MB
+PASS plan percent 30 ~30% size  ratio=0.30 est=1.8 MB
+PASS plan target 2MB est <= ~2.6MB  2 MB vbitrate=1969152
+PASS plan unknown-probe safe default  1280x720 1800000
+PASS fitDims portrait 1080x1920 cap1280  720x1280
+PASS fitDims never upscales  320x240
+----
+passed=29 failed=0

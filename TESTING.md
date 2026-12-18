@@ -1,0 +1,154 @@
+# Testing — layered, cheapest first
+
+Method follows `ampl0/pengudroid-fasttest` (run static checks before any
+boot; never boot an emulator to read a symbol table). All numbers below
+were measured in the build container (x86_64 Linux, 2 vCPU, headless).
+
+## Layer 1 (done first here): host engine — no Android involved
+
+Pure-Java engine classes (`VideoProbe`, `ScanEngine`, `Ledger`,
+`CompressPlanner`, `FolderEntry`) compiled with plain `javac` and run on
+the host JVM against ffmpeg-generated fixtures
+(`bash tools/make_fixtures.sh`):
+
+```
+PASS fixtures present
+PASS probe big non-null            size=6130607
+PASS probe big dims 1280x720
+PASS probe big duration ~8s        8000ms
+PASS probe big codec avc1 / audio mp4a
+PASS probe big bitrate ~6Mbps      6130 kbps
+PASS probe big rotation 0
+PASS probe small 320x240/3s        (moov-at-end file)
+PASS probe rotated rotation 90     display=720x1280
+PASS scan finds 2 big, skips tiny+txt; sorted desc; probe attached
+PASS ledger round-trip (tabs/newlines/backslashes in paths survive)
+PASS ledger totalSaved / knows() suppression / isOurOutput
+PASS ledger tombstone remembers deleted; knows() ignores tombstone
+PASS plan balanced (dims ≤1280, even, est 3.0MB < 5.8MB, willShrink)
+PASS plan smaller (caps 854, est 1.3MB)
+PASS plan percent 30 (~30% of original, ratio 0.30)
+PASS plan target 2MB (est ≤2.6MB)
+PASS plan unknown-probe safe default
+PASS fitDims portrait cap + never-upscale
+----
+passed=29 failed=0
+```
+
+Two real bugs were caught at this rung (details in
+`docs/PROJECT-JOURNEY.md` §9): the empty-`free`-box parse abort on
+moov-at-end files, and ffmpeg 6.1 ignoring `-metadata rotate` (the
+rotation fixture is now a byte-patched tkhd matrix).
+
+## Layer 2: static checks (pengux triage, <1 s)
+
+```
+pengux triage app-x86_64-release.apk        (18 ms standalone, 6 ms in fastreport)
+  package app.smooth, version 1.0.0 (1), sdk min 26 / target 34
+  activity app.smooth.MainActivity
+  dex 1 file(s), 41 classes            (after R8)
+  assets 1 files, 6130607 bytes        (the bundled demo clip)
+  native 0 lib(s)                      (framework MediaCodec only)
+  perms POST_NOTIFICATIONS, FOREGROUND_SERVICE(_DATA_SYNC),
+        READ_MEDIA_VIDEO, READ_EXTERNAL_STORAGE(maxSdk32)
+        — notably NO android.permission.INTERNET
+  manifest activities=1 services=1 providers=1 debuggable=false
+```
+
+## Layer 3: headless UI with PenguDroid FastTest v0.4.0
+
+Kit: release tarball SHA-256 verified (`4665ca67…e312`); two setup
+adaptations were needed (neither touches the app): copy `tools/` from a
+source checkout (the tarball lacks `prepare-android17.py`) and
+`apt install erofs-utils`. Runtime then provisions once (~2.3 GB cache).
+
+Final release APK (`app-x86_64-release.apk`, 6,186,829 B):
+
+```
+pd-fastreport.sh
+  1. triage            6.09 ms elapsed
+  2. live boot         agent ready (first poll)
+  3. ping median       13.9 ms (30 samples)
+  4. screenshot+OCR    proof strings (below)
+  5. MCP smoke         7/9 PASS; 2 FAILs are script-assertion mismatches
+                       on correct payloads (apk_triage returned the full
+                       triage JSON; ui_dump returned the live view tree) -
+                       recorded here, not app defects
+  6. virtual sensors   RESULT: OK (11 sensors enumerate/deliver/profile)
+  total ladder         11.5 s
+```
+
+OCR proof (first screen, fresh prefix — reachable only after first-run
+seeding, auto-scan, and the pure-Java probe all ran inside the guest):
+
+```
+Smooth / background video shrinker
+● Watching 1 folder · auto-scan on
+RECLAIM YOUR STORAGE
+0 B saved yet
+Large videos in your folders get shrunk in place — originals replaced, history remembered.
+Waiting to shrink 1 · 5.8 MB
+big-demo.mp4  5.8 MB · 0:08 · 1280×720 · → ~3.0 MB (−49%)
+Last scan Dec 18, 12:28 · 1 folders · min 5 MB
+```
+
+### Tap-driven flow (label taps, final APK, no test hooks in the app)
+
+```
+host-seed reel-download.mp4 into the guest watch folder
+  ~/.local/share/pengudroid/data/app.smooth/external_storage/Android/data/app.smooth/files/watch/
+tap "Scan now"          → "Waiting to shrink 2 · 11.7 MB", "Shrink all (2)"
+tap "reel-download.mp4" → detail dialog:
+                          File/Folder/Size 5.8 MB/Duration 0:08/
+                          Dimensions 1280×720/Bitrate 6.1 Mbps est./
+                          Video avc1/Plan "720p · 3.0 Mbps · ~3.0 MB"/
+                          Estimated "~3.0 MB (−49%)"/After "Original replaced in place"
+tap "Compress now"      → CompressService created in guest (launch.log:
+                          "service: creating app.smooth.CompressService");
+                          job fails cleanly:
+                          "job failed for reel-download.mp4:
+                           java.io.IOException: extractor: Failed to instantiate extractor."
+                          (guest has no media.extractor service - see spike)
+tap "History"           → summary card + FAILED chip row rendered
+ledger.txt on host      → FAILED⇥1797596838157⇥6130607⇥0⇥8000⇥<path>⇥⇥reel-download.mp4⇥
+                          720p · 3.0 Mbps · ~3.0 MB⇥extractor: Failed to instantiate extractor.
+tap Folders / Settings  → both screens render (counts, presets, picker;
+                          radio presets, min-size seekbar)
+```
+
+Evidence: `test-evidence/guest-{home,detail,folders,settings}.png`
+(720×1280 originals), `docs/screenshots/raw-*.jpg` (540×960 q82),
+`docs/promo/promo-*.jpg`.
+
+### The guest media spike (why transcode itself is not guest-verified)
+
+A throwaway spike app (not shipped) established the ceiling before the
+engine was written; full log in `docs/PROJECT-JOURNEY.md` §3:
+
+- `MediaExtractor` (path and FileDescriptor): **dead** —
+  `NuMediaExtractor: failed to create MediaExtractor` (no
+  `media.extractor` binder service in the guest).
+- `c2.android.avc.decoder`: works (frames decode, PTS correct).
+- `c2.android.avc.encoder` (sync mode): accepts ~7 inputs, **never emits
+  output samples** in the guest shim.
+- `MediaMuxer`: instantiates and starts.
+
+So the shipped `Transcoder` (extractor→decode→scale→encode→mux, the
+standard on-device pipeline, sequential drain-while-waiting loop from
+the spike) is verified for: structure, service lifecycle, failure
+recording, and every pure-Java decision around it. Its output bytes are
+a real-device claim.
+
+## Layer 4: real device (not done here)
+
+Actual transcode quality/speed, SAF write-back + delete, preset-folder
+permission flows, notification rendering, and share-import from other
+apps need a phone. The code paths are the same ones exercised above
+minus the codec/extractor steps; nothing in Layers 1–3 is claimed as a
+substitute.
+
+## What headless testing cannot prove here
+
+Per the kit: real encode/decode output (guest extractor service absent,
+sync encoder silent), SAF/provider permission dialogs on a real system,
+and store-grade signing. Those are explicitly **not** claimed as verified.
