@@ -161,6 +161,27 @@ Guest (final v1.0.1 APK, fresh prefix):
   icon tiles, contentDescriptions on icon buttons.
 Evidence: test-evidence/guest-v101-{home,folders,history-detail}.png,
           test-evidence/ui-{home,history}.png
+
+## v1.1.0 (folder jobs, resolution presets, battery/heat respect)
+
+```
+Host: 32/32 PASS (3 new planner checks: RES_480 cap, RES_1080
+      never-upscale, near-lossless keeps res + preferCq + honest
+      willShrink=false).
+Guest (final v1.1.0 APK):
+  Home multi-select: long-press row → selection bar (1 selected /
+  Compress / Skip / Done), selected row highlighted, quick button hidden.
+  Folders: Mode chip cycles Global→Balanced→Smaller→480p (tap+OCR);
+  "Compress all here" → confirm dialog → Shrink → service FAILED entry
+  whose plan (540p · 1.2 Mbps · ~1.3 MB) proves the per-folder 480p
+  override reached CompressPlanner, not just the UI.
+  Settings: 480p/720p/1080p/Near-lossless rows render; Battery & heat
+  card below (Gentle / Pause-when-hot switches + FPS cap chip) uses the
+  same switchRow proven since v1.0.
+  Not guest-provable (unchanged): CQ encode itself, encoder complexity
+  effect, thermal/battery behavior on real hardware.
+Evidence: test-evidence/v11-{select,folders,settings,settings2,history}.png
+```
 ```
 
 ## Layer 4: real device (not done here)

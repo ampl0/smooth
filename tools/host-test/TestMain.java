@@ -140,6 +140,22 @@ public final class TestMain {
                     && smallPlan.estOutBytes < bal.estOutBytes,
                     smallPlan.width + "x" + smallPlan.height + " " + CompressPlanner.Fmt.size(smallPlan.estOutBytes));
 
+            CompressPlanner.Plan r480 = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.RES_480, 50, 10);
+            check("plan RES_480 caps 854", Math.max(r480.width, r480.height) <= 854
+                    && r480.width % 2 == 0 && r480.height % 2 == 0,
+                    r480.width + "x" + r480.height + " " + CompressPlanner.Fmt.size(r480.estOutBytes));
+
+            CompressPlanner.Plan r1080 = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.RES_1080, 50, 10);
+            check("plan RES_1080 never upscales 720p source", r1080.width == 1280 && r1080.height == 720
+                    && r1080.estOutBytes > bal.estOutBytes,
+                    r1080.width + "x" + r1080.height + " " + CompressPlanner.Fmt.size(r1080.estOutBytes));
+
+            CompressPlanner.Plan lossless = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.LOSSLESS, 50, 10);
+            check("plan near-lossless keeps res + CQ + no shrink claim", lossless.width == 1280 && lossless.height == 720
+                    && lossless.preferCq && !lossless.willShrink
+                    && lossless.summary.contains("near-lossless"),
+                    lossless.summary);
+
             CompressPlanner.Plan pct = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.PERCENT, 30, 10);
             double ratio = big.length() > 0 ? (double) pct.estOutBytes / big.length() : -1;
             check("plan percent 30 ~30% size", ratio > 0.20 && ratio < 0.45,

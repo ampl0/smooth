@@ -49,6 +49,17 @@ public final class SmoothPrefs {
     public boolean chargingOnly() { return sp.getBoolean("charging_only", false); }
     public void setChargingOnly(boolean v) { sp.edit().putBoolean("charging_only", v).apply(); }
 
+    /** 0 = original frame rate; otherwise cap fps at this value. */
+    public int fpsCap() { return sp.getInt("fps_cap", 0); }
+    public void setFpsCap(int v) { sp.edit().putInt("fps_cap", v).apply(); }
+
+    /** Battery/heat-friendly: low encoder complexity, earlier thermal pause, stop under 15% battery unplugged. */
+    public boolean gentle() { return sp.getBoolean("gentle", false); }
+    public void setGentle(boolean v) { sp.edit().putBoolean("gentle", v).apply(); }
+
+    public boolean pauseWhenHot() { return sp.getBoolean("pause_hot", true); }
+    public void setPauseWhenHot(boolean v) { sp.edit().putBoolean("pause_hot", v).apply(); }
+
     public boolean notifAsked() { return sp.getBoolean("notif_asked", false); }
     public void setNotifAsked(boolean v) { sp.edit().putBoolean("notif_asked", v).apply(); }
 
@@ -58,8 +69,14 @@ public final class SmoothPrefs {
     public boolean firstRunDone() { return sp.getBoolean("first_run_done", false); }
     public void setFirstRunDone(boolean v) { sp.edit().putBoolean("first_run_done", v).apply(); }
 
+    private CompressPlanner.Plan decorate(CompressPlanner.Plan p) {
+        p.fpsCap = fpsCap();
+        p.gentle = gentle();
+        return p;
+    }
+
     public CompressPlanner.Plan planFor(VideoProbe probe, long fileSize) {
-        return CompressPlanner.plan(probe, fileSize, mode(), percent(), targetMb());
+        return decorate(CompressPlanner.plan(probe, fileSize, mode(), percent(), targetMb()));
     }
 
     /** Plan for a candidate, honoring its folder's mode override when set. */
@@ -73,8 +90,8 @@ public final class SmoothPrefs {
                 }
             }
         }
-        return CompressPlanner.plan(cand != null ? cand.probe : null,
-                cand != null ? cand.size : 0, m, percent(), targetMb());
+        return decorate(CompressPlanner.plan(cand != null ? cand.probe : null,
+                cand != null ? cand.size : 0, m, percent(), targetMb()));
     }
 
     // ---- folders ------------------------------------------------------------

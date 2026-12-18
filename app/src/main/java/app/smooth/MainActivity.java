@@ -44,10 +44,12 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -88,6 +90,9 @@ public final class MainActivity extends Activity {
     private final Map<String, Long> folderBytes = new HashMap<>();
     private boolean scanning = false;
     private String historyFilter = "ALL";
+    // multi-select (long-press a waiting row to enter selection mode)
+    private boolean selectMode = false;
+    private final Set<String> selectedKeys = new HashSet<>();
 
     private FrameLayout contentFrame;
     private LinearLayout tabBar;
@@ -533,6 +538,38 @@ public final class MainActivity extends Activity {
         sectionHead(p, "Waiting to shrink",
                 candidates.isEmpty() ? "" : candidates.size() + " · " + CompressPlanner.Fmt.size(pendingBytes));
 
+        if (selectMode) {
+            LinearLayout barCard = card();
+            LinearLayout barRow = new LinearLayout(this);
+            barRow.setOrientation(LinearLayout.HORIZONTAL);
+            barRow.setGravity(Gravity.CENTER_VERTICAL);
+            TextView selCount = text(selectedKeys.size() + " selected", 14, true, INK);
+            barRow.addView(selCount, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView actCompress = text("Compress", 14, true, ACCENT);
+            actCompress.setPadding(dp(10), dp(10), dp(10), dp(10));
+            actCompress.setClickable(selectedKeys.size() > 0);
+            if (selectedKeys.isEmpty()) actCompress.setAlpha(0.4f);
+            actCompress.setOnClickListener(v -> compressSelected());
+            barRow.addView(actCompress);
+            TextView actSkip = text("Skip", 14, true, AMBER);
+            actSkip.setPadding(dp(10), dp(10), dp(10), dp(10));
+            actSkip.setClickable(selectedKeys.size() > 0);
+            if (selectedKeys.isEmpty()) actSkip.setAlpha(0.4f);
+            actSkip.setOnClickListener(v -> skipSelected());
+            barRow.addView(actSkip);
+            TextView actDone = text("Done", 14, true, MUTED);
+            actDone.setPadding(dp(10), dp(10), dp(6), dp(10));
+            actDone.setClickable(true);
+            actDone.setOnClickListener(v -> { clearSelection(); rebuildCurrent(); });
+            barRow.addView(actDone);
+            barCard.addView(barRow);
+            p.addView(barCard);
+            TextView selHint = text("Tap rows to select. Long-press a row to enter this mode.", 12, false, MUTED);
+            LinearLayout.LayoutParams shLp = matchWrap(); shLp.topMargin = dp(6);
+            selHint.setLayoutParams(shLp);
+            p.addView(selHint);
+        }
+
         if (folders.isEmpty()) {
             LinearLayout c = card();
             c.addView(iconTile(R.drawable.ic_folder));
@@ -581,11 +618,33 @@ public final class MainActivity extends Activity {
         return p;
     }
 
+    private String candKey(ScanEngine.Candidate c) { return c.path + "|" + c.size; }
+
+    private void toggleSelected(ScanEngine.Candidate c) {
+        String k = candKey(c);
+        if (!selectedKeys.remove(k)) selectedKeys.add(k);
+        if (selectedKeys.isEmpty()) selectMode = false;
+        rebuildCurrent();
+    }
+
+    private void clearSelection() {
+        selectedKeys.clear();
+        selectMode = false;
+    }
+
     private LinearLayout candidateRow(final ScanEngine.Candidate c) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackgroundResource(R.drawable.bg_card);
+        if (selectedKeys.contains(candKey(c))) {
+            GradientDrawable selBg = new GradientDrawable();
+            selBg.setCornerRadius(dp(20));
+            selBg.setColor(Color.parseColor("#EAF5F9"));
+            selBg.setStroke(dp(2), ACCENT);
+            row.setBackground(selBg);
+        } else {
+            row.setBackgroundResource(R.drawable.bg_card);
+        }
         row.setPadding(dp(12), dp(10), dp(12), dp(10));
         LinearLayout.LayoutParams rp = matchWrap();
         rp.topMargin = dp(10);
@@ -655,12 +714,21 @@ public final class MainActivity extends Activity {
         qb.addView(sh, new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
         qb.setClickable(true);
         qb.setContentDescription("Compress " + c.name);
+        qb.setVisibility(selectMode ? View.GONE : View.VISIBLE);
         qb.setOnClickListener(v -> confirmCompressOne(c));
         LinearLayout.LayoutParams qbLp = new LinearLayout.LayoutParams(dp(40), dp(40));
         qbLp.leftMargin = dp(8);
         row.addView(qb, qbLp);
 
-        row.setOnClickListener(v -> showCandidateDetail(c));
+        row.setOnClickListener(v -> {
+            if (selectMode) toggleSelected(c);
+            else showCandidateDetail(c);
+        });
+        row.setOnLongClickListener(v -> {
+            selectMode = true;
+            toggleSelected(c);
+            return true;
+        });
         return row;
     }
 
@@ -706,6 +774,20 @@ public final class MainActivity extends Activity {
         return new File(dir, Integer.toHexString(key.hashCode()) + ".jpg");
     }
 
+    /** Bound the on-disk thumbnail cache (RAM/disk respectful): keep the newest ~150 files. */
+    private void pruneThumbs() {
+        try {
+            File dir = new File(getCacheDir(), "thumbs");
+            File[] files = dir.listFiles();
+            if (files == null || files.length <= 200) return;
+            java.util.Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+            int excess = files.length - 150;
+            for (int i = 0; i < excess && i < files.length; i++) {
+                try { files[i].delete(); } catch (Exception ignored) {}
+            }
+        } catch (Exception ignored) {}
+    }
+
     private Bitmap decodeThumbDisk(String key) {
         try {
             File f = thumbFile(key);
@@ -739,6 +821,7 @@ public final class MainActivity extends Activity {
             try (FileOutputStream out = new FileOutputStream(thumbFile(key))) {
                 scaled.compress(Bitmap.CompressFormat.JPEG, 80, out);
             } catch (Exception ignored) {}
+            pruneThumbs();
             return scaled;
         } catch (Exception e) {
             return null; // headless guest (no extractor) lands here: gradient fallback
@@ -844,14 +927,35 @@ public final class MainActivity extends Activity {
             TextView mt = text(meta, 12, false, ACCENT);
             LinearLayout.LayoutParams mp = matchWrap(); mp.topMargin = dp(2);
             mid.addView(mt, mp);
-            // per-folder mode override chip (tap cycles Global→Balanced→Smaller→%→Target)
+            // per-folder controls: mode override chip (cycles) + compress-all-in-folder chip
+            LinearLayout chipsRow = new LinearLayout(this);
+            chipsRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams crLp = matchWrap(); crLp.topMargin = dp(6);
+            chipsRow.setLayoutParams(crLp);
             final TextView modeChip = chip("Mode: " + folderModeLabel(f.mode), ACCENT_DARK, CHIP_BG);
             LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mcLp.topMargin = dp(6);
+            mcLp.rightMargin = dp(8);
             modeChip.setLayoutParams(mcLp);
             modeChip.setClickable(true);
+            modeChip.setContentDescription("Shrink mode for " + f.label + ": " + folderModeLabel(f.mode) + ". Tap to change.");
             modeChip.setOnClickListener(v -> cycleFolderMode(f));
-            mid.addView(modeChip);
+            chipsRow.addView(modeChip);
+            final TextView folderCompress = chip("Compress all here", ACCENT, CHIP_BG);
+            folderCompress.setPadding(dp(10), dp(6), dp(10), dp(7));
+            folderCompress.setClickable(true);
+            folderCompress.setContentDescription("Compress all waiting videos in " + f.label);
+            folderCompress.setOnClickListener(v -> {
+                List<ScanEngine.Candidate> inFolder = new ArrayList<>();
+                for (ScanEngine.Candidate c : candidates) if (f.key().equals(c.folderKey)) inFolder.add(c);
+                if (inFolder.isEmpty()) {
+                    toast("No large videos waiting in " + f.label + " yet — scanning");
+                    scanAsync(false);
+                } else {
+                    confirmCompressList(inFolder, "Shrink in " + f.label);
+                }
+            });
+            chipsRow.addView(folderCompress);
+            mid.addView(chipsRow);
             row.addView(mid);
 
             FrameLayout del = new FrameLayout(this);
@@ -909,8 +1013,12 @@ public final class MainActivity extends Activity {
             switch (CompressPlanner.Mode.valueOf(rawMode)) {
                 case BALANCED: return "Balanced";
                 case SMALLER: return "Smaller";
+                case RES_480: return "480p";
+                case RES_720: return "720p";
+                case RES_1080: return "1080p";
                 case PERCENT: return "% of original";
                 case TARGET_SIZE: return "Target MB";
+                case LOSSLESS: return "Near-lossless";
                 default: return "Global";
             }
         } catch (Exception e) {
@@ -918,9 +1026,14 @@ public final class MainActivity extends Activity {
         }
     }
 
+    private String fpsLabel(int fpsCap) {
+        return fpsCap <= 0 ? "Original" : fpsCap + " fps";
+    }
+
     private void cycleFolderMode(FolderEntry f) {
         String[] cycle = {"", CompressPlanner.Mode.BALANCED.name(), CompressPlanner.Mode.SMALLER.name(),
-                CompressPlanner.Mode.PERCENT.name(), CompressPlanner.Mode.TARGET_SIZE.name()};
+                CompressPlanner.Mode.RES_480.name(), CompressPlanner.Mode.RES_720.name(), CompressPlanner.Mode.RES_1080.name(),
+                CompressPlanner.Mode.PERCENT.name(), CompressPlanner.Mode.TARGET_SIZE.name(), CompressPlanner.Mode.LOSSLESS.name()};
         int idx = 0;
         for (int i = 0; i < cycle.length; i++) if (cycle[i].equals(f.mode == null ? "" : f.mode)) idx = i;
         String next = cycle[(idx + 1) % cycle.length];
@@ -1139,6 +1252,9 @@ public final class MainActivity extends Activity {
         shrink.addView(text("Shrink to", 16, true, INK));
         addModeRow(shrink, CompressPlanner.Mode.BALANCED, "Balanced", "Cap longest side at 1280px, roughly 40% smaller");
         addModeRow(shrink, CompressPlanner.Mode.SMALLER, "Smaller", "Cap longest side at 854px, roughly 65% smaller");
+        addModeRow(shrink, CompressPlanner.Mode.RES_480, "480p", "Explicit 480p cap (854px longest side)");
+        addModeRow(shrink, CompressPlanner.Mode.RES_720, "720p", "Explicit 720p cap (1280px longest side)");
+        addModeRow(shrink, CompressPlanner.Mode.RES_1080, "1080p", "Explicit 1080p cap (1920px longest side)");
         addModeRow(shrink, CompressPlanner.Mode.PERCENT, "Percentage of original", "Aim for a percentage of the current file size");
         if (prefs.mode() == CompressPlanner.Mode.PERCENT) {
             shrink.addView(seekRow(prefs.percent(), 10, 90, 10, v -> {
@@ -1153,6 +1269,7 @@ public final class MainActivity extends Activity {
                 return "Aim for ≤ " + v + " MB";
             }));
         }
+        addModeRow(shrink, CompressPlanner.Mode.LOSSLESS, "Near-lossless", "Original resolution at max quality (constant-quality encode when supported) — largest output");
         p.addView(shrink);
 
         LinearLayout which = card();
@@ -1177,6 +1294,38 @@ public final class MainActivity extends Activity {
         after.addView(switchRow("Only while charging", "Background jobs wait until the phone is plugged in",
                 prefs.chargingOnly(), on -> prefs.setChargingOnly(on)));
         p.addView(after);
+
+        LinearLayout battery = card();
+        battery.addView(text("Battery & heat", 16, true, INK));
+        battery.addView(switchRow("Gentle mode", "Lowest encoder complexity, pauses earlier when warm, stops under 15% battery unplugged",
+                prefs.gentle(), on -> prefs.setGentle(on)));
+        battery.addView(switchRow("Pause when hot", "Briefly pause jobs while the phone reports severe thermal throttling",
+                prefs.pauseWhenHot(), on -> prefs.setPauseWhenHot(on)));
+        // frame-rate cap cycle chip
+        LinearLayout fpsRow = new LinearLayout(this);
+        fpsRow.setOrientation(LinearLayout.HORIZONTAL);
+        fpsRow.setGravity(Gravity.CENTER_VERTICAL);
+        fpsRow.setPadding(0, dp(10), 0, dp(2));
+        LinearLayout fpsCol = new LinearLayout(this);
+        fpsCol.setOrientation(LinearLayout.VERTICAL);
+        fpsCol.addView(text("Frame rate cap", 15, false, INK));
+        TextView fpsDesc = text("Cap 60fps screen recordings to save size, heat and battery", 12.5f, false, MUTED);
+        LinearLayout.LayoutParams fdLp = matchWrap(); fdLp.topMargin = dp(1);
+        fpsCol.addView(fpsDesc, fdLp);
+        fpsRow.addView(fpsCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final TextView fpsChip = chip("FPS: " + fpsLabel(prefs.fpsCap()), ACCENT_DARK, CHIP_BG);
+        fpsChip.setClickable(true);
+        fpsChip.setOnClickListener(v -> {
+            int[] cycle = {0, 30, 24, 60};
+            int cur = prefs.fpsCap();
+            int next = cycle[0];
+            for (int i = 0; i < cycle.length; i++) if (cycle[i] == cur) next = cycle[(i + 1) % cycle.length];
+            prefs.setFpsCap(next);
+            fpsChip.setText("FPS: " + fpsLabel(next));
+        });
+        fpsRow.addView(fpsChip);
+        battery.addView(fpsRow);
+        p.addView(battery);
 
         LinearLayout access = card();
         access.addView(text("Folder access", 16, true, INK));
@@ -1209,7 +1358,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout about = card();
         about.addView(text("About Smooth", 16, true, INK));
-        TextView ab = text("Version 1.0.1 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
+        TextView ab = text("Version 1.1.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
                 13.5f, false, MUTED);
         LinearLayout.LayoutParams abLp = matchWrap(); abLp.topMargin = dp(4);
         about.addView(ab, abLp);
@@ -1553,7 +1702,7 @@ public final class MainActivity extends Activity {
         }).start();
     }
 
-    private void skipCandidate(final ScanEngine.Candidate c) {
+    private void addSkippedEntry(final ScanEngine.Candidate c) {
         Ledger.Entry e = new Ledger.Entry();
         e.status = Ledger.Status.SKIPPED;
         e.createdAt = System.currentTimeMillis();
@@ -1564,9 +1713,33 @@ public final class MainActivity extends Activity {
         e.newPath = "";
         e.name = c.name;
         ledger.add(e);
+    }
+
+    private void skipCandidate(final ScanEngine.Candidate c) {
+        addSkippedEntry(c);
         candidates.remove(c);
         toast("Skipped — Smooth won't offer it again unless the file changes");
         rebuildCurrent();
+        rebuildTabBar();
+    }
+
+    private void compressSelected() {
+        List<ScanEngine.Candidate> list = new ArrayList<>();
+        for (ScanEngine.Candidate c : candidates) if (selectedKeys.contains(candKey(c))) list.add(c);
+        clearSelection();
+        if (!list.isEmpty()) startCompress(list);
+        rebuildCurrent();
+    }
+
+    private void skipSelected() {
+        List<ScanEngine.Candidate> list = new ArrayList<>();
+        for (ScanEngine.Candidate c : candidates) if (selectedKeys.contains(candKey(c))) list.add(c);
+        for (ScanEngine.Candidate c : list) addSkippedEntry(c);
+        candidates.removeAll(list);
+        clearSelection();
+        toast("Skipped " + list.size() + " video" + (list.size() == 1 ? "" : "s"));
+        rebuildCurrent();
+        rebuildTabBar();
     }
 
     private void confirmCompressOne(final ScanEngine.Candidate c) {
@@ -1576,13 +1749,17 @@ public final class MainActivity extends Activity {
     }
 
     private void confirmCompressAll() {
-        if (candidates.isEmpty()) return;
-        long total = ScanEngine.totalSize(candidates);
+        confirmCompressList(new ArrayList<>(candidates), "Shrink");
+    }
+
+    private void confirmCompressList(final List<ScanEngine.Candidate> list, final String title) {
+        if (list == null || list.isEmpty()) return;
+        long total = ScanEngine.totalSize(list);
         new AlertDialog.Builder(this)
-                .setTitle("Shrink " + candidates.size() + " videos?")
+                .setTitle(title + " " + list.size() + " video" + (list.size() == 1 ? "" : "s") + "?")
                 .setMessage("Together they're " + CompressPlanner.Fmt.size(total) + ". "
                         + (prefs.keepOriginal() ? "Originals are kept; _smooth copies are written." : "Originals will be replaced in place."))
-                .setPositiveButton("Shrink all", (d, w) -> startCompress(new ArrayList<>(candidates)))
+                .setPositiveButton("Shrink", (d, w) -> startCompress(new ArrayList<>(list)))
                 .setNegativeButton("Not yet", null)
                 .show();
     }
@@ -1654,6 +1831,10 @@ public final class MainActivity extends Activity {
             prefs.setLastScanAt(System.currentTimeMillis());
             scanning = false;
             runOnUiThread(() -> {
+                Set<String> alive = new HashSet<>();
+                for (ScanEngine.Candidate c : candidates) alive.add(candKey(c));
+                selectedKeys.retainAll(alive);
+                if (selectedKeys.isEmpty()) selectMode = false;
                 rebuildCurrent();
                 rebuildTabBar();
                 if (announce) toast(keep.isEmpty() ? "Scan done — nothing large waiting" : "Scan done — " + keep.size() + " waiting");

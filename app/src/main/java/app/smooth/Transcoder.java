@@ -157,6 +157,66 @@ public final class Transcoder {
         return f;
     }
 
+    /**
+     * Configure the H.264 encoder. Near-lossless tries constant-quality mode
+     * (EncoderCapabilities.BITRATE_MODE_CQ + "quality" near the top of the
+     * supported range); Gentle mode asks for the lowest encoder complexity.
+     * Any failure with the extras falls back to a plain bitrate configure on
+     * a fresh encoder instance.
+     */
+    private MediaCodec configureEncoder(int dstW, int dstH, int fps, CompressPlanner.Plan plan) throws Exception {
+        boolean useExtras = plan.preferCq || plan.gentle;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            MediaCodec e = MediaCodec.createEncoderByType("video/avc");
+            MediaFormat efmt = MediaFormat.createVideoFormat("video/avc", dstW, dstH);
+            efmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
+            efmt.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
+            efmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
+            boolean cq = false;
+            if (useExtras && attempt == 0) {
+                try {
+                    MediaCodecInfo.EncoderCapabilities caps = null;
+                    try {
+                        MediaCodecInfo.CodecCapabilities cc = e.getCodecInfo().getCapabilitiesForType("video/avc");
+                        if (cc != null) caps = cc.getEncoderCapabilities();
+                    } catch (Exception ignored) {}
+                    if (plan.preferCq && caps != null && caps.isBitrateModeSupported(MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ)) {
+                        efmt.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CQ);
+                        try {
+                            android.util.Range<Integer> qr = caps.getQualityRange();
+                            if (qr != null) {
+                                int q = qr.getLower() + (qr.getUpper() - qr.getLower()) * 90 / 100;
+                                efmt.setInteger("quality", q);
+                            }
+                        } catch (Exception ignored) {}
+                        cq = true;
+                        log("encoder: constant-quality mode");
+                    }
+                    if (plan.gentle && caps != null) {
+                        try {
+                            android.util.Range<Integer> cr = caps.getComplexityRange();
+                            if (cr != null) efmt.setInteger("complexity", cr.getLower());
+                        } catch (Exception ignored) {}
+                    }
+                } catch (Exception ex) {
+                    log("encoder extras unavailable: " + ex.getMessage());
+                }
+            }
+            if (!cq) efmt.setInteger(MediaFormat.KEY_BIT_RATE, plan.videoBitrate);
+            try {
+                e.configure(efmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+                e.start();
+                return e;
+            } catch (Exception ex) {
+                log("encoder configure attempt " + attempt + " failed: " + ex.getMessage());
+                try { e.release(); } catch (Exception ignored) {}
+                if (attempt == 1) throw ex;
+                // retry plain
+            }
+        }
+        throw new IOException("encoder configure failed");
+    }
+
     public Result transcode(File in, File out, CompressPlanner.Plan plan) throws Exception {
         if (out.exists()) out.delete();
         MediaExtractor exV = new MediaExtractor();
@@ -188,11 +248,15 @@ public final class Transcoder {
             log("source " + vmime + " " + srcW + "x" + srcH + " rot=" + rotation + " fps=" + srcFps);
 
             // Output dims: never upscale; fit under the plan's longest side.
-            int capLong = Math.max(plan.width, plan.height);
+            // Near-lossless keeps the source resolution exactly.
+            int capLong = plan.preferCq ? Math.max(srcW, srcH) : Math.max(plan.width, plan.height);
             int[] dims = CompressPlanner.fitDims(srcW, srcH, capLong);
             int dstW = dims[0], dstH = dims[1];
             res.width = dstW; res.height = dstH;
-            log("target " + dstW + "x" + dstH + " @" + plan.videoBitrate + " bps");
+            int outFps = srcFps;
+            if (plan.fpsCap > 0 && plan.fpsCap < outFps) outFps = plan.fpsCap;
+            log("target " + dstW + "x" + dstH + " @" + plan.videoBitrate + " bps fps=" + outFps
+                    + (plan.preferCq ? " (CQ preferred)" : "") + (plan.gentle ? " (gentle)" : ""));
 
             // Audio: copy AAC through a second extractor; other codecs are dropped in v1.
             MediaFormat audioFmt = null;
@@ -226,14 +290,7 @@ public final class Transcoder {
             dec.configure(vfmt, null, null, 0);
             dec.start();
 
-            enc = MediaCodec.createEncoderByType("video/avc");
-            MediaFormat efmt = MediaFormat.createVideoFormat("video/avc", dstW, dstH);
-            efmt.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible);
-            efmt.setInteger(MediaFormat.KEY_BIT_RATE, plan.videoBitrate);
-            efmt.setInteger(MediaFormat.KEY_FRAME_RATE, srcFps);
-            efmt.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
-            enc.configure(efmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
-            enc.start();
+            enc = configureEncoder(dstW, dstH, outFps, plan);
 
             muxer = new MediaMuxer(out.getAbsolutePath(), MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4);
             if (rotation == 90 || rotation == 180 || rotation == 270) {

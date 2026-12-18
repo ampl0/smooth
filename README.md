@@ -50,9 +50,18 @@ Checksums are in the release's `SHA256SUMS.txt`. Install the APK, open
   just that folder its own shrink preset.
 - **Compress with Smooth** from any app: send it a video and it lands in the
   watch folder, ready to shrink.
-- Shrink presets: **Balanced** (longest side ≤1280px, ~40% smaller),
-  **Smaller** (≤854px, ~65% smaller), **percentage of original**, or an
-  explicit **target MB**. AAC audio is copied through untouched.
+- Shrink presets: **Balanced** (≤1280px, ~40% smaller), **Smaller**
+  (≤854px, ~65% smaller), explicit **480p / 720p / 1080p** caps,
+  **percentage of original**, **target MB**, or **Near-lossless**
+  (original resolution, constant-quality encode when the device encoder
+  supports it). AAC audio is copied through untouched.
+- **Jobs your way**: long-press waiting rows to multi-select (Compress /
+  Skip selected), or hit **Compress all here** on any folder card. Each
+  folder can carry its own mode override.
+- **Battery & heat respectful**: optional Gentle mode (lowest encoder
+  complexity, earlier thermal pause, stops under 15% battery unplugged),
+  pause-when-hot, only-while-charging, and a frame-rate cap (24/30/60) —
+  jobs are sequential and frame-by-frame, never whole-file in RAM.
 - Requires Android 8.0+ (API 26). Test APKs are signed with the Android
   debug key so they install anywhere; use your own upload key for a store.
 - Honest limit (v1): non-AAC audio tracks are dropped rather than

@@ -7,20 +7,25 @@ package app.smooth;
  * Modes:
  *  - BALANCED:    cap longest side at 1280, video bitrate ~60% of source (clamped)
  *  - SMALLER:     cap longest side at 854, video bitrate ~35% of source (clamped)
+ *  - RES_480/720/1080: explicit longest-side caps (854/1280/1920)
+ *  - LOSSLESS:    original resolution, max quality (CQ when the encoder supports it)
  *  - PERCENT:     aim for p% of the original file size
  *  - TARGET_SIZE: aim for at most N MB
  */
 public final class CompressPlanner {
 
-    public enum Mode { BALANCED, SMALLER, PERCENT, TARGET_SIZE }
+    public enum Mode { BALANCED, SMALLER, RES_480, RES_720, RES_1080, LOSSLESS, PERCENT, TARGET_SIZE }
 
     public static final class Plan {
         public int width;          // output pixels (even numbers, pre-rotation storage dims)
         public int height;
-        public int videoBitrate;   // bps
+        public int videoBitrate;   // bps (ceiling when preferCq)
         public int audioBitrate;   // bps reserved for AAC copy estimate (128k typical)
         public long estOutBytes;   // estimated output size
         public boolean willShrink; // estimate says smaller than the source
+        public boolean preferCq;   // LOSSLESS: constant-quality encode when supported
+        public int fpsCap;         // 0 = original frame rate; set from settings by SmoothPrefs
+        public boolean gentle;     // battery/heat-friendly encoder settings; set by SmoothPrefs
         public String summary = "";
 
         public String dimsLabel() { return width + "×" + height; }
@@ -48,6 +53,19 @@ public final class CompressPlanner {
             case SMALLER:
                 capLong = 854; bitrateFactor = 0.35; bitrateMin = 250_000; bitrateMax = 1_200_000;
                 break;
+            case RES_480:
+                capLong = 854; bitrateFactor = 0.35; bitrateMin = 250_000; bitrateMax = 1_200_000;
+                break;
+            case RES_720:
+                capLong = 1280; bitrateFactor = 0.60; bitrateMin = 400_000; bitrateMax = 3_000_000;
+                break;
+            case RES_1080:
+                capLong = 1920; bitrateFactor = 0.85; bitrateMin = 800_000; bitrateMax = 8_000_000;
+                break;
+            case LOSSLESS:
+                // No downscale; bitrate at/above source (CQ ceiling in the transcoder).
+                capLong = 7680; bitrateFactor = 1.20; bitrateMin = 8_000_000; bitrateMax = 25_000_000;
+                break;
             case PERCENT:
                 capLong = 1920; bitrateFactor = -1; bitrateMin = 150_000; bitrateMax = 12_000_000;
                 targetBytes = (long) (size * (percent / 100.0));
@@ -70,7 +88,8 @@ public final class CompressPlanner {
             vBitrate = (long) (srcBitrate * bitrateFactor);
         } else {
             // No usable duration/bitrate: pick a sane default for the capped size.
-            vBitrate = mode == Mode.SMALLER ? 900_000 : 1_800_000;
+            vBitrate = (mode == Mode.SMALLER || mode == Mode.RES_480) ? 900_000
+                    : mode == Mode.LOSSLESS ? 16_000_000 : 1_800_000;
         }
         vBitrate = clamp(vBitrate, bitrateMin, bitrateMax);
 
@@ -86,6 +105,7 @@ public final class CompressPlanner {
             p.estOutBytes = 0;
         }
         p.willShrink = p.estOutBytes > 0 && size > 0 ? p.estOutBytes < size * 0.98 : true;
+        p.preferCq = mode == Mode.LOSSLESS;
         p.summary = summary(p, mode);
         return p;
     }
@@ -121,7 +141,8 @@ public final class CompressPlanner {
         else if (longest <= 1300) tier = "720p";
         else if (longest <= 2000) tier = "1080p";
         else tier = "orig";
-        sb.append(longest > 0 ? tier : "auto");
+        if (mode == Mode.LOSSLESS) sb.append("near-lossless");
+        else sb.append(longest > 0 ? tier : "auto");
         sb.append(" · ");
         long kbps = p.videoBitrate / 1000;
         if (kbps >= 1000) sb.append(String.format("%.1f Mbps", kbps / 1000.0));

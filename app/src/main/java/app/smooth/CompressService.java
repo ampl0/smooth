@@ -102,12 +102,16 @@ public final class CompressService extends Service {
             finish("Waiting for charger — nothing compressed.", false);
             return;
         }
+        if (prefs.gentle() && !isCharging() && batteryPercent() < 15) {
+            finish("Paused — battery under 15% (Gentle mode). Videos stay queued.", true);
+            return;
+        }
 
         int done = 0, failed = 0;
         long totalSaved = 0;
         for (ScanEngine.Candidate cand : queue) {
             if (CANCEL.get()) break;
-            waitIfHot();
+            waitIfHot(prefs);
             if (CANCEL.get()) break;
             progressLabel = "Compressing " + cand.name + "…";
             progress = 0;
@@ -262,22 +266,44 @@ public final class CompressService extends Service {
         return null;
     }
 
-    /** Pause briefly while the device reports severe thermal throttling (API 29+). Bounded: proceeds anyway after ~2 min. */
-    private void waitIfHot() {
+    /**
+     * Pause briefly while the device is thermally throttling (API 29+).
+     * Threshold: SEVERE normally (when pause-when-hot is on), MODERATE in
+     * Gentle mode. Bounded: proceeds anyway after ~2 min.
+     */
+    private void waitIfHot(SmoothPrefs prefs) {
         if (Build.VERSION.SDK_INT < 29) return;
+        if (prefs != null && !prefs.pauseWhenHot() && !prefs.gentle()) return;
+        int threshold = (prefs != null && prefs.gentle())
+                ? PowerManager.THERMAL_STATUS_MODERATE
+                : PowerManager.THERMAL_STATUS_SEVERE;
         try {
             PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
             if (pm == null) return;
             for (int i = 0; i < 24; i++) {
                 if (CANCEL.get()) return;
                 int status = pm.getCurrentThermalStatus();
-                if (status < PowerManager.THERMAL_STATUS_SEVERE) return;
+                if (status < threshold) return;
                 progressLabel = "Paused — phone is getting hot…";
                 notifyProgress(progressLabel, 0);
                 Thread.sleep(5000);
             }
         } catch (Exception ignored) {
             // Thermal API unavailable (e.g. headless guest): proceed.
+        }
+    }
+
+    private int batteryPercent() {
+        try {
+            IntentFilter ifilter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            Intent battery = registerReceiver(null, ifilter);
+            if (battery == null) return 100;
+            int level = battery.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = battery.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            if (level < 0 || scale <= 0) return 100;
+            return level * 100 / scale;
+        } catch (Exception e) {
+            return 100;
         }
     }
 
