@@ -62,7 +62,7 @@ adaptations were needed (neither touches the app): copy `tools/` from a
 source checkout (the tarball lacks `prepare-android17.py`) and
 `apt install erofs-utils`. Runtime then provisions once (~2.3 GB cache).
 
-Final release APK (`app-x86_64-release.apk`, 6,186,829 B):
+Final release APK (`app-x86_64-release.apk`, 6,186,781 B):
 
 ```
 pd-fastreport.sh

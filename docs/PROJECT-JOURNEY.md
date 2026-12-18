@@ -210,7 +210,7 @@ JPEG, run `python3 tools/make_promo.py`.
   screenshots, CI (host tests + APK build), 9 discoverability topics
   (android, background-service, instagram, java, media-codec, offline,
   privacy, storage, video-compressor).
-- **Release:** v1.0.0 — arm64 + x86_64 APKs (6,186,829 B each; identical
+- **Release:** v1.0.0 — arm64 + x86_64 APKs (6,186,781 B each; identical
   bytes since there are no native libs), `SHA256SUMS.txt`, promo images
   attached. `releases/latest/download/…` links in the README resolve to it.
 

@@ -161,7 +161,7 @@ Every screen was screenshot-verified in the guest and iterated once
 
 ## Results
 
-- APKs: 6,186,829 B each ABI (arm64-v8a ≡ x86_64; no native libs), of
+- APKs: 6,186,781 B each ABI (arm64-v8a ≡ x86_64; no native libs), of
   which the bundled demo clip is 6,130,607 B — the app itself is ~56 KB
   of DEX+resources after R8.
 - Host engine: 29/29 checks (probe accuracy vs ffmpeg ground truth,
