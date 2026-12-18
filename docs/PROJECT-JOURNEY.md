@@ -199,6 +199,7 @@ Following the CleanVoice recipe:
 | `docs/screenshots/raw-detail.jpg` (37 KB, 540×960) | Raw detail-dialog capture (promo 2 source) |
 | `docs/screenshots/raw-folders.jpg` (66 KB, 540×960) | Raw folders capture (promo 3 source) |
 | `docs/screenshots/raw-settings.jpg` (55 KB, 540×960) | Raw settings capture |
+| `docs/web-shots/*.jpg` (27–63 KB, 540×960 / banner 1200×630, q75–80 progressive) | Web-optimized shots (screens + promos + banner); also attached to the v1.0.0 release |
 | `test-evidence/guest-*.png` (720×1280) | Original guest captures (provenance) |
 
 Regenerate any time: capture raws per AI-REPRODUCE-GUIDE, resize to 540px
