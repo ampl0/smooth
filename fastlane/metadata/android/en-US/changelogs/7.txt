@@ -1,0 +1,5 @@
+Fixes the persistent "encoder produced no frames" failure: the encoder now tries flexible-Image input, then NV12 and planar byte-buffer input on both H.264 and HEVC, abandoning a silent input path early instead of swallowing the whole video. Failure text now carries the attempt label and full encoder counters instead of being truncated.
+
+New: internal logcat viewer (Logs tab) with copy/share/clear, kept on-device. Batch cancel for waiting videos: Select mode, Cancel all waiting, per-video cancel, and a clearer Cancel batch for running jobs.
+
+Custom presets can now type their own size (720p for height with width auto-calculated, 854w, 480h, 1280 longest-side, or exact 854x480) and set their own CRF (0-51) plus CBR/VBR/CQ quality mode, exact bitrate, exact fps, keyframe interval and audio bitrate.

@@ -258,6 +258,38 @@ preference, diagnostic formatting, retry predicate — lives in
 host checks (38 → 49). The `android.media` wiring is review-verified and
 said to be so; the guest still cannot reach an encoder.
 
+## v1.4.0 design notes — climb the ladder, log everything
+
+**When the symptom survives a retry, change the axis, not the knob.**
+v1.3.0 retried different encoder *tuning*; the identical failure on
+v1.3.1 said the fault was in the encoder *input path*. v1.4.0 therefore
+walks a ladder of input configurations — flexible Image, NV12 byte
+buffer, I420 byte buffer, plain variants — and keeps whichever produces
+frames on the actual device. First-attempt behaviour on healthy devices
+is unchanged; broken paths are abandoned after 300 silent fed frames
+instead of a whole file decode.
+
+**Diagnostics are a feature, shipped in the UI.** The v1.3.1 numbers
+(`fed=817, out=0, muxStarted=true`) ended the guessing in one report.
+v1.4.0 completes that arc: every attempt, advertised format list and
+counter lands in an internal log (Logs tab, copy/share, persisted to a
+file), History errors are no longer truncated mid-diagnostic, and the
+failure string carries the attempt label plus raw encoder counters.
+
+**Cancellation is a first-class batch operation.** Waiting videos can be
+selected visibly (not only by long-press), cancelled in batch or all at
+once, or removed one by one; cancelling means "skip from now on" with an
+explicit, reversible History path back. A running batch can be cancelled
+as a batch, and queueing a second batch while one runs is refused
+loudly instead of being dropped by the service.
+
+**Custom means typed, not just picked.** Preset dimensions accept
+`720p` (height, width derived), `854w`, `480h`, longest-side, and exact
+`WxH`; quality accepts a real CRF (0–51) mapped onto each encoder's CQ
+range, CBR/VBR selection, exact bitrate/fps, GOP interval and audio
+bitrate. Old presets load with every new field at its auto default, so
+upgrading never invalidates a saved combination.
+
 ## Credits
 
 Development method and docs/testing patterns: [`ampl0/cleanvoice`](https://github.com/ampl0/cleanvoice)

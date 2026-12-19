@@ -9,7 +9,7 @@ PASS probe big rotation 0  rot=0
 PASS probe small 320x240/3s  320x240 3000ms
 PASS probe rotated rotation 90  rot=90 1280x720 display=720x1280
 PASS scan finds 2 big, skips tiny+txt  found=2
-PASS scan sorted by size desc  reel_big.mp4 6130607
+PASS scan sorted by size desc  clip_big.mp4 6130607
 PASS scan probe attached  app.smooth.VideoProbe@14514713
 PASS ledger round-trip count  n=2
 PASS ledger escapes tabs/newlines  /sdcard/Download/weird\tname\nline.mp4
@@ -32,7 +32,7 @@ PASS plan custom cap+explicit bitrate  1280x720 br=1500000 vbr=false
 PASS plan custom summary names preset  Reels 720 · 720p · 1.5 Mbps · ~1.6 MB
 PASS plan custom orig res + auto bitrate VBR  1280x720 Orig Auto · 720p · 3.7 Mbps · ~3.6 MB
 PASS plan custom no-preset fallback safe  1280x720 3678364
-PASS preset labels specific  720p (1280px) · 1.5 Mbps · H.264
+PASS preset labels specific  720p (1280px) · 1.5 Mbps · H.264 · 30 fps
 PASS preset labels auto  Original · Auto (from source) · HEVC
 PASS fitDims portrait 1080x1920 cap1280  720x1280
 PASS fitDims never upscales  320x240
@@ -43,9 +43,30 @@ PASS colour format empty -> flexible  empty list
 PASS colour format unknown -> flexible  0x7f000789 only
 PASS colour format names  names
 PASS colour format list  list
-PASS no-frames message keeps retry prefix  encoder produced no frames [c2.qti.avc.encoder video/avc flexible 1280x720 @2000000bps fps=30 pass=0 fed=0 out=0 muxStarted=false flushTimedOut=false bytes=0]
+PASS no-frames message keeps retry prefix  encoder produced no frames [c2.qti.avc.encoder video/avc flexible pass=0 1280x720 @2000000bps fps=30 fed=0 out=0 encOut=0 encBytes=0 muxStarted=false flushTimedOut=false earlyAbort=false bytes=0]
 PASS no-frames message carries diagnostics  all fields present
 PASS retry ignores non-encoder failures  only the no-frames string retries
 PASS retry fires when frames were fed but not muxed  fed=240 out=0
+PASS attempt ladder order flexible->semi->planar->plain  [app.smooth.EncoderDiagnostics$Attempt@5aaa6d82, app.smooth.EncoderDiagnostics$Attempt@73a28541, app.smooth.EncoderDiagnostics$Attempt@6f75e721, app.smooth.EncoderDiagnostics$Attempt@69222c14, app.smooth.EncoderDiagnostics$Attempt@606d8acf]
+PASS attempt ladder semi-planar only  [app.smooth.EncoderDiagnostics$Attempt@782830e, app.smooth.EncoderDiagnostics$Attempt@470e2030]
+PASS attempt ladder unknown formats guesses all  null advertised
+PASS attempt ladder exotic formats still guess  flexible+semi rich/plain guesses
+PASS cq quality maps crf 0->hi 51->lo  crf23/100=55
+PASS monotonic pts fixes repeats and rewinds  step=33333us at 30fps
+PASS attempt failure predicate  ladder moves only on attempt-scoped failures
+PASS no-frames message v1.4.0 fields  encoder produced no frames [c2.qti.avc.encoder video/avc semi-planar semi-planar-byte/rich 854x480 @250000bps fps=24 fed=817 out=0 encOut=1 encBytes=0 muxStarted=true flushTimedOut=false earlyAbort=true bytes=22533]
+PASS dimension parse forms  720p/854x480/854w/1280/1280px/480H
+PASS dimension invalid throws + huge clamps  abc throws, 999999p clamps
+PASS plan custom 480p height auto width  854x480
+PASS plan custom exact dims  640x360
+PASS fitDims width never upscales  640x360
+PASS plan preset CRF -> CQ mode  CRF23 · 720p · CRF 23 · 3.7 Mbps · ~3.6 MB
+PASS plan preset CBR mode  mode=1 br=1500000
+PASS preset defaults are auto (back-compat)  720p (1280px) · 1.5 Mbps · H.264 · 30 fps
+PASS applog ring caps at max lines  size=1000
+PASS applog dump(last) tail  tail 2
+PASS applog file mirror written  30045 bytes
+PASS applog clear empties  size=0
+PASS ledger long error round-trip  len=562
 ----
-passed=49 failed=0
+passed=70 failed=0

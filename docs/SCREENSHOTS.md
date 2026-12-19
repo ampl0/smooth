@@ -41,6 +41,23 @@ Notes on what these frames do and do not prove:
   taps (the dialog dismisses instead); those are covered by code review +
   the host planner tests, not by a screenshot.
 
+## v1.4.0 — encoder ladder, internal log, batch cancel, typed presets
+
+| Home — batch controls | Selection mode (two-row bar) | Internal log (Logs tab) |
+|---|---|---|
+| <img src="../test-evidence/v140-home.png" width="240"> | <img src="../test-evidence/v140-select.png" width="240"> | <img src="../test-evidence/v140-logs.png" width="240"> |
+| **Select** + **Cancel all waiting** chips, per-row ✕. | Count/All/Done on row one, Compress/Cancel shrink on row two. | Attempt ladder lines + advertised formats, captured on-device. |
+
+| Preset editor — custom size & CRF fields | Seeded CRF preset in Settings |
+|---|---|
+| <img src="../test-evidence/v140-preset-editor.png" width="240"> | <img src="../test-evidence/v140-preset-row.png" width="240"> |
+| Type `720p`, `854w`, `1280` or `854x480`; CRF 0–51 for CQ mode. | `720p (height) · CRF 23 · keyframe 5s · audio 192k` loaded from prefs. |
+
+The guest still cannot encode (no `media.extractor` service), so these
+frames prove the UI/log/cancel paths, not a successful hardware encode.
+The cancel-all flow was driven to completion in the guest (SKIPPED
+ledger entry + log line); details in `TESTING.md`.
+
 ## v1.3.1 — encoder input fix (launch + regression frames)
 
 | Home — v1.3.1 build | Plan dialog | History after a guest compress |

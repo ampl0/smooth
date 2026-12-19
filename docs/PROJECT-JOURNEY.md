@@ -444,3 +444,47 @@ encoder exists, so v1.3.1 is compile-verified, host-tested where testable
 and review-verified where it touches `android.media`. The next real
 device report will include `fed=`/`out=`, which makes the remaining cause
 unambiguous instead of a guess.
+
+## 14. v1.4.0 — `fed=817, out=0`: when the diagnostics solve it
+
+The v1.3.1 report came back with the numbers we asked for, and they were
+unambiguous: `c2.qti.avc.encoder … fed=817 out=0 muxStarted=true` and the
+HEVC twin `fed=2425 out=0`. The decoder handed over hundreds of frames,
+the muxer started, and the encoder dequeued **zero** data samples — on
+both codecs, on the rich pass and on the plain-CBR retry. Two encoder
+chips failing identically under two tunings is not a tuning problem; it
+is the input path. Both attempts negotiated flexible YUV Image input,
+and on these Qualcomm C2 components that path is a black hole: buffers
+are accepted, format-changed fires, nothing ever comes out, and EOS is
+answered politely at flush.
+
+The fix is therefore a ladder, not another retry: flexible-Image →
+semi-planar byte-buffer (NV12) → planar byte-buffer (I420) → plain-CBR
+variants, per codec, stopping at the first configuration that produces
+frames. Devices where flexible already worked keep their exact current
+behaviour (attempt 1); devices where it is broken pay for about 300 fed
+frames — an early-abort threshold chosen because any healthy encoder
+emits its first sample inside the first GOP — and move on. The ladder is
+pure data (`EncoderDiagnostics.Attempt`), so its order, filtering by
+advertised formats, and failure classification are host-tested.
+
+Two smaller encoder hazards were fixed on the way: timestamps are forced
+strictly monotonic before queueing (VFR/screen-recording sources that
+repeat pts make some encoders drop frames silently), and an encoder
+input Image without the expected planes now fails the attempt loudly
+instead of queueing a blank image. The failure ledger entry also stopped
+truncating at 160 characters — the user's paste had literally been cut
+mid-diagnostic, which is how the attempt/counter fields were lost.
+
+Around the fix, this release answers the rest of the report:
+**an internal log viewer** (Logs tab; the app's own lines mirrored to a
+file, copy/share/clear), **batch cancel** for the waiting list (visible
+Select mode, Cancel shrink for a selection, Cancel all waiting, per-row
+✕, and a running-batch guard that refuses a second queue instead of
+dropping it), **typed custom dimensions** in presets (`720p` = height
+with width derived from aspect, `854w`, `480h`, bare longest-side, or
+exact `854x480`), and **full quality control** (CBR/VBR/CQ, user CRF
+0–51 mapped onto the encoder's quality range, exact bitrate/fps,
+keyframe interval, audio bitrate). The host suite grew 49 → 70 checks;
+the guest remains a UI regression rig because it has no extractor, and
+the docs say so.

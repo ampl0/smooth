@@ -77,12 +77,23 @@ public final class SmoothPrefs {
             JSONArray arr = new JSONArray(raw);
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                out.add(new CustomPreset(
+                CustomPreset p = new CustomPreset(
                         o.optString("n", ""),
                         o.optInt("cl", 0),
                         o.optInt("br", 0),
                         o.optInt("co", 0),
-                        o.optInt("f", 0)));
+                        o.optInt("f", 0));
+                // v1.4.0 fields; older presets simply lack them (auto defaults).
+                p.qualityMode = o.optInt("qm", CustomPreset.QM_AUTO);
+                p.crf = o.optInt("crf", CustomPreset.CRF_AUTO);
+                p.gopSeconds = o.optInt("gop", 0);
+                p.audioBitrateKbps = o.optInt("abr", 0);
+                p.dimKind = o.optInt("dk", CustomPreset.DIM_LONGEST);
+                p.dimValue = o.optInt("dv", o.optInt("cl", 0));
+                p.dimW = o.optInt("dw", 0);
+                p.dimH = o.optInt("dh", 0);
+                if (p.dimKind == CustomPreset.DIM_LONGEST) p.capLong = p.dimValue;
+                out.add(p);
             }
         } catch (Exception ignored) {
         }
@@ -99,6 +110,14 @@ public final class SmoothPrefs {
                 o.put("br", p.bitrateKbps);
                 o.put("co", p.codec);
                 o.put("f", p.fps);
+                o.put("qm", p.qualityMode);
+                o.put("crf", p.crf);
+                o.put("gop", p.gopSeconds);
+                o.put("abr", p.audioBitrateKbps);
+                o.put("dk", p.dimKind);
+                o.put("dv", p.dimValue);
+                o.put("dw", p.dimW);
+                o.put("dh", p.dimH);
                 arr.put(o);
             }
             sp.edit().putString(PRESETS_KEY, arr.toString()).apply();

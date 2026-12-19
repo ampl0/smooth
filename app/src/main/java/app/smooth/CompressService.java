@@ -63,6 +63,12 @@ public final class CompressService extends Service {
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
+    @Override public void onCreate() {
+        super.onCreate();
+        try { AppLog.init(new File(getFilesDir(), "smooth-log.txt")); } catch (Exception ignored) {}
+        AppLog.i(TAG, "service created");
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (running) return START_NOT_STICKY;
         final List<ScanEngine.Candidate> queue = new ArrayList<>(pendingQueue);
@@ -74,6 +80,7 @@ public final class CompressService extends Service {
         progressLabel = "Preparing…";
         cancelRequested = false;
         CANCEL.set(false);
+        AppLog.i(TAG, "batch start: " + queue.size() + " video(s)");
 
         nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         ensureChannel();
@@ -124,6 +131,7 @@ public final class CompressService extends Service {
                 break;
             } catch (Exception e) {
                 failed++;
+                AppLog.w(TAG, "job failed for " + cand.name + ": " + e);
                 Log.w(TAG, "job failed for " + cand.name + ": " + e);
                 ledger.add(failedEntry(cand, prefs, e));
             }
@@ -258,7 +266,10 @@ public final class CompressService extends Service {
         e.name = cand.name;
         try { e.plan = prefs.planForCandidate(cand).summary; } catch (Exception ignored) {}
         String m = cause.getMessage() == null ? cause.toString() : cause.getMessage();
-        e.error = m.length() > 160 ? m.substring(0, 160) : m;
+        // Keep the full encoder diagnostic (600 chars): the old 160-char
+        // truncation cut the fed=/out=/attempt= fields that make the next
+        // bug report conclusive.
+        e.error = m.length() > 600 ? m.substring(0, 600) : m;
         return e;
     }
 
@@ -322,6 +333,7 @@ public final class CompressService extends Service {
     }
 
     private synchronized void finish(String msg, boolean notify) {
+        AppLog.i(TAG, "batch finish: " + msg);
         running = false;
         progress = 0;
         progressLabel = "";

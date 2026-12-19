@@ -281,6 +281,45 @@ Encoder "no frames": still NOT guest-exercisable (no media.extractor
 Evidence: test-evidence/v131-*.png.
 ```
 
+## v1.4.0 (encoder ladder, internal log, batch cancel, typed sizes/CRF)
+
+```
+Host: 70/70 PASS (test-evidence/host-test.txt). The 21 new checks cover
+  the attempt ladder order/filtering (flexible-image -> semi-planar-byte
+  -> planar-byte -> plain variants), CRF->CQ quality mapping, monotonic
+  pts correction, the attempt-failure predicate, the v1.4.0 no-frames
+  message fields, dimension parsing (720p/854w/480h/1280/1280px/854x480,
+  invalid throws, huge clamps), planner outcomes for height/exact/CBR/
+  CRF presets, legacy preset defaults, the AppLog ring buffer + file
+  mirror + clear, and 600-char ledger error round-trips.
+Static: triage on the final APK — package app.smooth, version 1.4.0 (7),
+  67 dex classes, min 26 / target 34, still NO android.permission.INTERNET,
+  6.3 ms. Gradle assembleRelease green.
+Guest (final v1.4.0 APK, cold pengu profile, seeded demo file):
+  Home shows the new Select + Cancel all waiting chips and per-row ✕;
+  the 5-tab bar includes Logs. A Compress-now attempt fails in the guest
+  extractor as always (recorded FAILED, extractor: Failed to instantiate
+  extractor.), and the Logs tab + smooth-log.txt prove the internal log
+  path end to end, including "encoder attempt 1/5: flexible-image/rich"
+  and the advertised-format list from the guest encoder.
+  Selection mode (two-row bar after a layout fix) -> All -> Cancel shrink
+  opens the confirm dialog; the guest tap on the duplicated button text
+  dismissed the dialog instead (known guest targeting limit). The
+  Cancel-all-waiting path (unique button text) was driven to completion:
+  SKIPPED ledger entry written and "batch cancel: removed all 1 waiting
+  videos" appended to the internal log.
+  The preset editor opens and scrolls through Custom size, Quality
+  mode, CRF, exact bitrate/fps, keyframe and audio fields. A preset
+  seeded directly into guest prefs with the new JSON keys
+  (qm=3 CRF 23, dk=1 dv=720, gop=5, abr=192) renders in Settings as
+  "720p (height) · Auto (from source) · H.264 · CRF 23 · 30 fps ·
+  keyframe 5s · audio 192k", proving serialization loads.
+  Still NOT guest-exercisable: any real encode (no media.extractor
+  service), so the ladder's success on Qualcomm hardware remains to be
+  confirmed by the reporter's phone via the new Logs tab.
+Evidence: test-evidence/v140-*.png.
+```
+
 ## Layer 4: real device (not done here)
 
 Actual transcode quality/speed, SAF write-back + delete, preset-folder

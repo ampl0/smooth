@@ -59,6 +59,7 @@ public final class WatchJobService extends JobService {
     }
 
     @Override public boolean onStartJob(JobParameters params) {
+        try { AppLog.init(new File(getFilesDir(), "smooth-log.txt")); } catch (Exception ignored) {}
         new Thread(() -> {
             boolean reschedule = false;
             try {
@@ -109,6 +110,7 @@ public final class WatchJobService extends JobService {
                 Intent i = new Intent(this, CompressService.class);
                 if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
                 else startService(i);
+                AppLog.i(TAG, "auto-shrink queued " + keep.size() + " new videos");
                 Log.i(TAG, "auto-shrink queued " + keep.size() + " new videos");
                 return false;
             } catch (Exception e) {

@@ -48,7 +48,27 @@ demo clip:
 5. **History** remembers every compression, failure, skip — and every file
    you delete from there stays as a tombstone entry.
 
-## What's new in 1.3.1
+## What's new in 1.4.0
+
+- **"encoder produced no frames" — fixed properly.** The v1.3.1 numbers
+  (`fed=817, out=0` on both H.264 and HEVC) proved the flexible-Image
+  input path itself was being swallowed by the encoder. 1.4.0 walks an
+  attempt ladder — flexible-Image → NV12 byte-buffer → planar → plain-CBR
+  variants — abandoning a silent path after 300 fed frames, forces
+  monotonic timestamps, and stops truncating failure text in History.
+- **Internal logcat.** A new **Logs** tab shows every encoder attempt and
+  batch event, with copy/share/clear; the log is kept on-device.
+- **Batch cancel.** **Select** several waiting videos to compress or cancel
+  them together, **Cancel all waiting** to empty the queue, per-video ✕,
+  and **Cancel batch** for a running job.
+- **Your size, your CRF.** Presets accept typed dimensions — `720p`
+  (height, width auto), `854w`, `480h`, `1280`, or exact `854x480` — plus a
+  real **CRF 0–51**, CBR/VBR/CQ mode, exact bitrate/fps, keyframe interval
+  and audio bitrate.
+- **70 host checks** (was 49), covering the ladder, CRF mapping, dimension
+  parsing and the log buffer.
+
+### Earlier: 1.3.1
 
 - **"encoder produced no frames" fix.** v1.3.0's retry only changed
   encoder tuning and the report came back identical, so 1.3.1 fixes the

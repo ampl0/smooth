@@ -9,7 +9,7 @@ import java.util.List;
  * CompressPlanner). No Android classes. Run:
  *
  *   javac -d /tmp/hostcheck/classes \
- *     app/src/main/java/app/smooth/{VideoProbe,ScanEngine,Ledger,CompressPlanner,FolderEntry,EncoderDiagnostics}.java \
+ *     app/src/main/java/app/smooth/{VideoProbe,ScanEngine,Ledger,CompressPlanner,FolderEntry,EncoderDiagnostics,AppLog}.java \
  *     tools/host-test/TestMain.java
  *   java -Dfixtures=$PWD/tools/host-test/fixtures -cp /tmp/hostcheck/classes app.smooth.TestMain
  */
@@ -244,6 +244,154 @@ public final class TestMain {
                         "OMX.qcom.video.encoder.avc", "video/avc", EncoderDiagnostics.CF_SEMIPLANAR,
                         1920, 1080, 4_000_000, 30, 0, 240, 0, false, true, 0)),
                 "fed=240 out=0");
+
+        // ---- v1.4.0 encoder attempt ladder (pure logic)
+        java.util.List<EncoderDiagnostics.Attempt> atts = EncoderDiagnostics.attemptsFor(
+                "video/avc", new int[]{0x7F420888, 21, 19});
+        check("attempt ladder order flexible->semi->planar->plain",
+                atts.size() == 5
+                        && atts.get(0).label().equals("flexible-image/rich")
+                        && atts.get(1).label().equals("semi-planar-byte/rich")
+                        && atts.get(2).label().equals("planar-byte/rich")
+                        && atts.get(3).label().equals("flexible-image/plain")
+                        && atts.get(4).label().equals("semi-planar-byte/plain"),
+                atts.toString());
+        java.util.List<EncoderDiagnostics.Attempt> semiOnly = EncoderDiagnostics.attemptsFor(
+                "video/avc", new int[]{21});
+        check("attempt ladder semi-planar only",
+                semiOnly.size() == 2 && semiOnly.get(0).colorFormat == 21 && !semiOnly.get(0).imageInput
+                        && semiOnly.get(1).plain,
+                semiOnly.toString());
+        check("attempt ladder unknown formats guesses all",
+                EncoderDiagnostics.attemptsFor("video/hevc", null).size() == 5, "null advertised");
+        check("attempt ladder exotic formats still guess",
+                EncoderDiagnostics.attemptsFor("video/avc", new int[]{0x7F000789}).size() == 4,
+                "flexible+semi rich/plain guesses");
+        check("cq quality maps crf 0->hi 51->lo",
+                EncoderDiagnostics.cqQualityForCrf(0, 0, 100) == 100
+                        && EncoderDiagnostics.cqQualityForCrf(51, 0, 100) == 0
+                        && EncoderDiagnostics.cqQualityForCrf(23, 0, 100) == 55
+                        && EncoderDiagnostics.cqQualityForCrf(99, 10, 60) == 10
+                        && EncoderDiagnostics.cqQualityForCrf(0, 10, 60) == 60,
+                "crf23/100=" + EncoderDiagnostics.cqQualityForCrf(23, 0, 100));
+        check("monotonic pts fixes repeats and rewinds",
+                EncoderDiagnostics.monotonicPts(-1, 5000, 30) == 5000
+                        && EncoderDiagnostics.monotonicPts(5000, 6000, 30) == 6000
+                        && EncoderDiagnostics.monotonicPts(5000, 5000, 30) == 38333
+                        && EncoderDiagnostics.monotonicPts(5000, 4000, 30) == 38333,
+                "step=33333us at 30fps");
+        check("attempt failure predicate",
+                EncoderDiagnostics.isAttemptFailure(noFrames)
+                        && EncoderDiagnostics.isAttemptFailure("encoder configure (video/avc) failed: x")
+                        && EncoderDiagnostics.isAttemptFailure("encoder input buffer too small: 1 < 2")
+                        && EncoderDiagnostics.isAttemptFailure("muxer start failed: x")
+                        && !EncoderDiagnostics.isAttemptFailure("extractor: Failed to instantiate extractor.")
+                        && !EncoderDiagnostics.isAttemptFailure("decoder produced no video frames")
+                        && !EncoderDiagnostics.isAttemptFailure(null),
+                "ladder moves only on attempt-scoped failures");
+        String nf2 = EncoderDiagnostics.noFramesMessage(
+                "c2.qti.avc.encoder", "video/avc", EncoderDiagnostics.CF_SEMIPLANAR, "semi-planar-byte/rich",
+                854, 480, 250_000, 24, 817, 0, 1, 0, true, false, true, 22533);
+        check("no-frames message v1.4.0 fields",
+                nf2.startsWith(EncoderDiagnostics.NO_FRAMES)
+                        && nf2.contains("semi-planar-byte/rich") && nf2.contains("fed=817")
+                        && nf2.contains("encOut=1") && nf2.contains("earlyAbort=true")
+                        && nf2.contains("muxStarted=true"), nf2);
+
+        // ---- v1.4.0 custom dimensions (720p / 854w / exact)
+        int[] d1 = CustomPreset.parseDimension("720p");
+        int[] d2 = CustomPreset.parseDimension("854x480");
+        int[] d3 = CustomPreset.parseDimension("854w");
+        int[] d4 = CustomPreset.parseDimension("1280");
+        int[] d5 = CustomPreset.parseDimension("1280px");
+        int[] d6 = CustomPreset.parseDimension(" 480H ");
+        check("dimension parse forms",
+                d1 != null && d1[0] == CustomPreset.DIM_HEIGHT && d1[1] == 720
+                        && d2 != null && d2[0] == CustomPreset.DIM_EXACT && d2[2] == 854 && d2[3] == 480
+                        && d3 != null && d3[0] == CustomPreset.DIM_WIDTH && d3[1] == 854
+                        && d4 != null && d4[0] == CustomPreset.DIM_LONGEST && d4[1] == 1280
+                        && d5 != null && d5[0] == CustomPreset.DIM_LONGEST && d5[1] == 1280
+                        && d6 != null && d6[0] == CustomPreset.DIM_HEIGHT && d6[1] == 480
+                        && CustomPreset.parseDimension("") == null
+                        && CustomPreset.parseDimension(null) == null,
+                "720p/854x480/854w/1280/1280px/480H");
+        boolean dimThrew = false;
+        try { CustomPreset.parseDimension("abc"); } catch (IllegalArgumentException expected) { dimThrew = true; }
+        int[] dClamp = CustomPreset.parseDimension("999999p");
+        check("dimension invalid throws + huge clamps",
+                dimThrew && dClamp != null && dClamp[1] == CustomPreset.MAX_DIM, "abc throws, 999999p clamps");
+
+        CustomPreset dimH = new CustomPreset("My480", 0, 0, CustomPreset.CODEC_AUTO, 0);
+        dimH.applyDimension(CustomPreset.parseDimension("480p"));
+        CompressPlanner.Plan dimPlan = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.CUSTOM, 50, 10, dimH);
+        check("plan custom 480p height auto width",
+                dimPlan.height == 480 && dimPlan.width == 854 && !dimPlan.exactDims,
+                dimPlan.width + "x" + dimPlan.height);
+        CustomPreset dimExact = new CustomPreset("Exact", 0, 0, CustomPreset.CODEC_AUTO, 0);
+        dimExact.applyDimension(CustomPreset.parseDimension("640x360"));
+        CompressPlanner.Plan exactPlan = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.CUSTOM, 50, 10, dimExact);
+        check("plan custom exact dims",
+                exactPlan.width == 640 && exactPlan.height == 360 && exactPlan.exactDims,
+                exactPlan.width + "x" + exactPlan.height);
+        int[] dimW = CustomPreset.fitDimsFor(CustomPreset.DIM_WIDTH, 1280, 0, 0, 640, 360);
+        check("fitDims width never upscales", dimW[0] == 640 && dimW[1] == 360, dimW[0] + "x" + dimW[1]);
+
+        // ---- v1.4.0 quality / CRF customization
+        CustomPreset crfPreset = new CustomPreset("CRF23", 1280, 0, CustomPreset.CODEC_H264, 0);
+        crfPreset.qualityMode = CustomPreset.QM_CQ;
+        crfPreset.crf = 23;
+        CompressPlanner.Plan crfPlan = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.CUSTOM, 50, 10, crfPreset);
+        check("plan preset CRF -> CQ mode",
+                crfPlan.bitrateMode == CompressPlanner.BR_CQ && crfPlan.crf == 23
+                        && crfPlan.preferCq && !crfPlan.preferVbr
+                        && crfPlan.summary.contains("CRF 23"),
+                crfPlan.summary);
+        CustomPreset cbrPreset = new CustomPreset("Fixed", 1280, 1500, CustomPreset.CODEC_H264, 30);
+        cbrPreset.qualityMode = CustomPreset.QM_CBR;
+        CompressPlanner.Plan cbrPlan = CompressPlanner.plan(p, big.length(), CompressPlanner.Mode.CUSTOM, 50, 10, cbrPreset);
+        check("plan preset CBR mode",
+                cbrPlan.bitrateMode == CompressPlanner.BR_CBR && !cbrPlan.preferVbr && !cbrPlan.preferCq
+                        && cbrPlan.videoBitrate == 1_500_000,
+                "mode=" + cbrPlan.bitrateMode + " br=" + cbrPlan.videoBitrate);
+        CustomPreset legacy = new CustomPreset("Legacy", 1280, 1500, CustomPreset.CODEC_H264, 30);
+        check("preset defaults are auto (back-compat)",
+                legacy.crf == -1 && legacy.qualityMode == CustomPreset.QM_AUTO
+                        && legacy.dimKind == CustomPreset.DIM_LONGEST && legacy.dimValue == 1280
+                        && legacy.gopSeconds == 0 && legacy.audioBitrateKbps == 0,
+                legacy.describe());
+
+        // ---- v1.4.0 internal log ring buffer + file mirror
+        AppLog.resetForTest();
+        File logFile = new File(root, "smooth-log.txt");
+        AppLog.init(logFile);
+        for (int i = 0; i < AppLog.MAX_LINES + 5; i++) AppLog.i("Test", "line " + i);
+        check("applog ring caps at max lines",
+                AppLog.size() == AppLog.MAX_LINES && AppLog.dump().contains("line " + (AppLog.MAX_LINES + 4)),
+                "size=" + AppLog.size());
+        check("applog dump(last) tail",
+                AppLog.dump(2).split("\n").length == 2 && AppLog.dump(2).contains("line " + (AppLog.MAX_LINES + 4)),
+                "tail 2");
+        check("applog file mirror written", logFile.isFile() && logFile.length() > 0, logFile.length() + " bytes");
+        AppLog.clear();
+        check("applog clear empties", AppLog.size() == 0 && AppLog.dump().isEmpty(), "size=" + AppLog.size());
+        AppLog.resetForTest();
+
+        // ---- v1.4.0 long ledger errors survive round-trip (diagnostics!)
+        StringBuilder longErr = new StringBuilder("encoder produced no frames [c2.qti.avc.encoder ");
+        for (int i = 0; i < 500; i++) longErr.append('x');
+        longErr.append(" fed=817 out=0]");
+        File lf2 = new File(root, "ledger-long.txt");
+        Ledger ledgerLong = new Ledger(lf2);
+        Ledger.Entry le = new Ledger.Entry();
+        le.status = Ledger.Status.FAILED;
+        le.createdAt = 1_700_000_200_000L;
+        le.origSize = 999;
+        le.origPath = "/x.mp4"; le.name = "x.mp4"; le.error = longErr.toString();
+        ledgerLong.add(le);
+        Ledger re3 = new Ledger(lf2); re3.load();
+        check("ledger long error round-trip",
+                re3.entries().size() == 1 && re3.entries().get(0).error.equals(longErr.toString()),
+                "len=" + (re3.entries().isEmpty() ? -1 : re3.entries().get(0).error.length()));
 
         System.out.println("----");
         System.out.println("passed=" + passed + " failed=" + failed);

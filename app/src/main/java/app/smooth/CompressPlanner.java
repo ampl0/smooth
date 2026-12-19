@@ -16,6 +16,12 @@ public final class CompressPlanner {
 
     public enum Mode { BALANCED, SMALLER, RES_480, RES_720, RES_1080, LOSSLESS, PERCENT, TARGET_SIZE, CUSTOM }
 
+    // bitrateMode values (mirror CustomPreset QM_* constants)
+    public static final int BR_AUTO = 0;
+    public static final int BR_CBR = 1;
+    public static final int BR_VBR = 2;
+    public static final int BR_CQ = 3;
+
     public static final class Plan {
         public int width;          // output pixels (even numbers, pre-rotation storage dims)
         public int height;
@@ -23,12 +29,20 @@ public final class CompressPlanner {
         public int audioBitrate;   // bps reserved for AAC copy estimate (128k typical)
         public long estOutBytes;   // estimated output size
         public boolean willShrink; // estimate says smaller than the source
-        public boolean preferCq;   // LOSSLESS: constant-quality encode when supported
-        public boolean preferVbr;  // BALANCED/SMALLER/RES_*: variable bitrate with plan bitrate as ceiling
+        public boolean preferCq;   // LOSSLESS or a CQ preset: constant-quality encode when supported
+        public boolean preferVbr;  // variable bitrate with plan bitrate as ceiling
         public String outputMime = "video/avc"; // set from settings by SmoothPrefs (Auto may pick HEVC)
         public int fpsCap;         // 0 = original frame rate; set from settings by SmoothPrefs
         public boolean gentle;     // battery/heat-friendly encoder settings; set by SmoothPrefs
         public String summary = "";
+
+        // v1.4.0 full-customization fields (set from a CUSTOM preset; defaults = legacy behaviour)
+        public int bitrateMode = BR_AUTO; // BR_AUTO/BR_CBR/BR_VBR/BR_CQ
+        public int crf = -1;              // -1 = encoder-default quality; else 0..51
+        public int gopSeconds = 0;        // 0 = auto (2s)
+        public int audioReencodeBitrate = 0; // >0 = re-encode audio at this bitrate (forces re-encode)
+        public boolean exactDims = false; // EXACT custom size: transcoder uses width/height verbatim
+        public boolean keepOriginalRes = false; // LOSSLESS only: transcoder keeps source resolution
 
         public String dimsLabel() { return width + "×" + height; }
     }
@@ -109,7 +123,12 @@ public final class CompressPlanner {
         }
         vBitrate = clamp(vBitrate, bitrateMin, bitrateMax);
 
-        int[] dims = fitDims(sw, sh, capLong);
+        int[] dims;
+        if (mode == Mode.CUSTOM && preset != null) {
+            dims = preset.fitDimsFor(sw, sh);
+        } else {
+            dims = fitDims(sw, sh, capLong);
+        }
         Plan p = new Plan();
         p.width = dims[0];
         p.height = dims[1];
@@ -125,6 +144,25 @@ public final class CompressPlanner {
         p.preferVbr = (mode == Mode.BALANCED || mode == Mode.SMALLER
                 || mode == Mode.RES_480 || mode == Mode.RES_720 || mode == Mode.RES_1080)
                 || (mode == Mode.CUSTOM && (preset == null || preset.bitrateKbps <= 0));
+        p.keepOriginalRes = mode == Mode.LOSSLESS;
+        if (mode == Mode.LOSSLESS) p.bitrateMode = BR_CQ;
+        else if (p.preferVbr) p.bitrateMode = BR_VBR;
+        if (mode == Mode.CUSTOM && preset != null) {
+            // The preset's own quality/size/audio choices win outright.
+            p.bitrateMode = preset.qualityMode;
+            p.crf = CustomPreset.clampCrf(preset.crf);
+            p.gopSeconds = Math.max(0, Math.min(10, preset.gopSeconds));
+            p.audioReencodeBitrate = preset.audioBitrateKbps > 0 ? preset.audioBitrateKbps * 1000 : 0;
+            if (p.audioReencodeBitrate > 0) p.audioBitrate = p.audioReencodeBitrate;
+            p.preferCq = p.bitrateMode == BR_CQ;
+            p.preferVbr = p.bitrateMode == BR_VBR
+                    || (p.bitrateMode == BR_AUTO && preset.bitrateKbps <= 0);
+            p.exactDims = preset.dimKind == CustomPreset.DIM_EXACT;
+            if (p.bitrateMode == BR_CQ) {
+                // CQ size estimates are ceilings; keep willShrink honest.
+                p.willShrink = p.estOutBytes > 0 && size > 0 ? p.estOutBytes < size * 0.98 : p.willShrink;
+            }
+        }
         p.summary = summary(p, mode, preset);
         return p;
     }
@@ -161,6 +199,9 @@ public final class CompressPlanner {
             if (preset != null && !preset.name.isEmpty()) sb.append(preset.name).append(" · ");
             else sb.append("custom · ");
             sb.append(capTier(p));
+            if (preset != null && !preset.qualityLabel().isEmpty()) {
+                sb.append(" · ").append(preset.qualityLabel());
+            }
         } else {
             int longest = Math.max(p.width, p.height);
             String tier;

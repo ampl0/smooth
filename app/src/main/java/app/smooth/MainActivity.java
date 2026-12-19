@@ -3,6 +3,8 @@ package app.smooth;
 import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -23,6 +25,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.OpenableColumns;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -83,7 +86,7 @@ public final class MainActivity extends Activity {
     private static final int LINE = Color.parseColor("#DCE7EC");
     private static final int CHIP_BG = Color.parseColor("#E3F1F6");
 
-    private enum Tab { HOME, FOLDERS, HISTORY, SETTINGS }
+    private enum Tab { HOME, FOLDERS, HISTORY, SETTINGS, LOGS }
 
     private SmoothPrefs prefs;
     private Ledger ledger;
@@ -121,6 +124,8 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        try { AppLog.init(new File(getFilesDir(), "smooth-log.txt")); } catch (Exception ignored) {}
+        AppLog.i("Smooth", "app opened");
         prefs = new SmoothPrefs(this);
         ledger = new Ledger(new File(getFilesDir(), "ledger.txt"));
         ledger.load();
@@ -128,6 +133,7 @@ public final class MainActivity extends Activity {
         buildShell();
         showTab(Tab.HOME);
         if ("history".equals(getIntent().getStringExtra("tab"))) showTab(Tab.HISTORY);
+        if ("logs".equals(getIntent().getStringExtra("tab"))) showTab(Tab.LOGS);
         main.post(ticker);
         try { WatchJobService.schedule(this); } catch (Exception ignored) {}
         handleShareIntent(getIntent());
@@ -144,6 +150,7 @@ public final class MainActivity extends Activity {
         setIntent(i);
         handleShareIntent(i);
         if (i != null && "history".equals(i.getStringExtra("tab"))) showTab(Tab.HISTORY);
+        if (i != null && "logs".equals(i.getStringExtra("tab"))) showTab(Tab.LOGS);
     }
 
     private File watchDir() {
@@ -239,11 +246,11 @@ public final class MainActivity extends Activity {
         LinearLayout.LayoutParams pb = new LinearLayout.LayoutParams(0, dp(6), 1f);
         pb.rightMargin = dp(12);
         row.addView(progressBar, pb);
-        TextView cancel = text("Cancel", 14, true, RED);
+        TextView cancel = text("Cancel batch", 14, true, RED);
         cancel.setPadding(dp(8), dp(6), dp(8), dp(6));
         cancel.setOnClickListener(v -> {
             CompressService.cancel();
-            toast("Cancelling after the current frame…");
+            toast("Cancelling batch after the current frame — the rest stay waiting");
         });
         row.addView(cancel);
         wrap.addView(row);
@@ -276,8 +283,8 @@ public final class MainActivity extends Activity {
     private void rebuildTabBar() {
         tabBar.removeAllViews();
         Tab[] tabs = Tab.values();
-        String[] labels = {"Home", "Folders", "History", "Settings"};
-        int[] icons = {R.drawable.ic_home, R.drawable.ic_folder, R.drawable.ic_history, R.drawable.ic_settings};
+        String[] labels = {"Home", "Folders", "History", "Settings", "Logs"};
+        int[] icons = {R.drawable.ic_home, R.drawable.ic_folder, R.drawable.ic_history, R.drawable.ic_settings, R.drawable.ic_log};
         for (int i = 0; i < tabs.length; i++) {
             final Tab t = tabs[i];
             LinearLayout item = new LinearLayout(this);
@@ -340,6 +347,7 @@ public final class MainActivity extends Activity {
             case FOLDERS: page = buildFolders(); break;
             case HISTORY: page = buildHistory(); break;
             case SETTINGS: page = buildSettings(); break;
+            case LOGS: page = buildLogs(); break;
             case HOME:
             default: page = buildHome(); break;
         }
@@ -577,30 +585,76 @@ public final class MainActivity extends Activity {
             barRow.setOrientation(LinearLayout.HORIZONTAL);
             barRow.setGravity(Gravity.CENTER_VERTICAL);
             TextView selCount = text(selectedKeys.size() + " selected", 14, true, INK);
+            selCount.setSingleLine(true);
+            selCount.setEllipsize(android.text.TextUtils.TruncateAt.END);
             barRow.addView(selCount, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            TextView actCompress = text("Compress", 14, true, ACCENT);
-            actCompress.setPadding(dp(10), dp(10), dp(10), dp(10));
-            actCompress.setClickable(selectedKeys.size() > 0);
-            if (selectedKeys.isEmpty()) actCompress.setAlpha(0.4f);
-            actCompress.setOnClickListener(v -> compressSelected());
-            barRow.addView(actCompress);
-            TextView actSkip = text("Skip", 14, true, AMBER);
-            actSkip.setPadding(dp(10), dp(10), dp(10), dp(10));
-            actSkip.setClickable(selectedKeys.size() > 0);
-            if (selectedKeys.isEmpty()) actSkip.setAlpha(0.4f);
-            actSkip.setOnClickListener(v -> skipSelected());
-            barRow.addView(actSkip);
+            TextView actAll = text("All", 14, true, ACCENT);
+            actAll.setPadding(dp(8), dp(10), dp(8), dp(10));
+            actAll.setClickable(true);
+            actAll.setOnClickListener(v -> {
+                for (ScanEngine.Candidate c : candidates) selectedKeys.add(candKey(c));
+                rebuildCurrent();
+            });
+            barRow.addView(actAll);
             TextView actDone = text("Done", 14, true, MUTED);
-            actDone.setPadding(dp(10), dp(10), dp(6), dp(10));
+            actDone.setPadding(dp(8), dp(10), dp(6), dp(10));
             actDone.setClickable(true);
             actDone.setOnClickListener(v -> { clearSelection(); rebuildCurrent(); });
             barRow.addView(actDone);
             barCard.addView(barRow);
+            // second row: the two batch actions (one row of four squeezed
+            // the count text to vertical on narrow screens)
+            LinearLayout actRow = new LinearLayout(this);
+            actRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams arLp = matchWrap(); arLp.topMargin = dp(2);
+            actRow.setLayoutParams(arLp);
+            TextView actCompress = text("Compress", 14, true, ACCENT);
+            actCompress.setPadding(dp(8), dp(10), dp(12), dp(10));
+            actCompress.setClickable(selectedKeys.size() > 0);
+            if (selectedKeys.isEmpty()) actCompress.setAlpha(0.4f);
+            actCompress.setOnClickListener(v -> compressSelected());
+            actRow.addView(actCompress, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            TextView actSkip = text("Cancel shrink", 14, true, RED);
+            actSkip.setPadding(dp(8), dp(10), dp(8), dp(10));
+            actSkip.setClickable(selectedKeys.size() > 0);
+            if (selectedKeys.isEmpty()) actSkip.setAlpha(0.4f);
+            actSkip.setOnClickListener(v -> confirmCancelSelected());
+            actRow.addView(actSkip);
+            barCard.addView(actRow);
             p.addView(barCard);
-            TextView selHint = text("Tap rows to select. Long-press a row to enter this mode.", 12, false, MUTED);
+            TextView selHint = text("Tap rows to select. Cancel shrink removes videos from the waiting list (they won't be offered again unless the file changes).", 12, false, MUTED);
             LinearLayout.LayoutParams shLp = matchWrap(); shLp.topMargin = dp(6);
             selHint.setLayoutParams(shLp);
             p.addView(selHint);
+        }
+
+        if (!candidates.isEmpty() && !selectMode) {
+            LinearLayout batchRow = new LinearLayout(this);
+            batchRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams brLp = matchWrap(); brLp.topMargin = dp(10);
+            batchRow.setLayoutParams(brLp);
+            TextView selBtn = chip("Select", ACCENT_DARK, CHIP_BG);
+            LinearLayout.LayoutParams sbLp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            sbLp2.rightMargin = dp(8);
+            selBtn.setLayoutParams(sbLp2);
+            selBtn.setClickable(true);
+            selBtn.setOnClickListener(v -> {
+                selectMode = true;
+                rebuildCurrent();
+            });
+            batchRow.addView(selBtn);
+            TextView cancelAllBtn = chip("Cancel all waiting", RED, Color.parseColor("#FDECEA"));
+            LinearLayout.LayoutParams caLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            caLp.rightMargin = dp(8);
+            cancelAllBtn.setLayoutParams(caLp);
+            cancelAllBtn.setClickable(true);
+            cancelAllBtn.setOnClickListener(v -> confirmCancelAllWaiting());
+            batchRow.addView(cancelAllBtn);
+            p.addView(batchRow);
+            TextView batchHint = text("Select several videos to compress or cancel them in one batch.", 12, false, MUTED);
+            LinearLayout.LayoutParams bhLp = matchWrap(); bhLp.topMargin = dp(4);
+            batchHint.setLayoutParams(bhLp);
+            p.addView(batchHint);
         }
 
         if (candidates.size() > 1) {
@@ -789,6 +843,19 @@ public final class MainActivity extends Activity {
         modeRow.addView(camDrop);
         mid.addView(modeRow);
         row.addView(mid, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        // batch friendly: remove this one video from the waiting list
+        if (!selectMode) {
+            TextView cancelOne = text("✕", 16, true, RED);
+            cancelOne.setPadding(dp(8), dp(10), dp(8), dp(10));
+            cancelOne.setClickable(true);
+            cancelOne.setContentDescription("Cancel shrink for " + c.name + " (removes it from the waiting list)");
+            cancelOne.setOnClickListener(v -> skipCandidate(c));
+            LinearLayout.LayoutParams coLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            coLp.rightMargin = dp(2);
+            cancelOne.setLayoutParams(coLp);
+            row.addView(cancelOne);
+        }
 
         // quick compress button
         FrameLayout qb = new FrameLayout(this);
@@ -1458,6 +1525,88 @@ public final class MainActivity extends Activity {
         return row;
     }
 
+    // ------------------------------------------------------------------ LOGS
+
+    /** Internal logcat: Smooth's own log lines (encoder attempts, fed/out
+     *  counters, batch results), kept on the phone in files/smooth-log.txt.
+     *  This is the first place to look when a compression fails. */
+    private LinearLayout buildLogs() {
+        LinearLayout p = pageRoot();
+        sectionHead(p, "Internal log", AppLog.size() + " lines");
+
+        LinearLayout c = card();
+        c.addView(text("Smooth's own logcat", 16, true, INK));
+        TextView intro = text("Every encoder attempt, batch start/finish and failure is recorded here and kept on this phone. "
+                + "If a shrink fails, copy or share this log — the encoder name, colour format, frames fed/muxed and attempt label "
+                + "say exactly which step went wrong.", 13.5f, false, MUTED);
+        LinearLayout.LayoutParams inLp = matchWrap(); inLp.topMargin = dp(4);
+        c.addView(intro, inLp);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams aLp = matchWrap(); aLp.topMargin = dp(10);
+        actions.setLayoutParams(aLp);
+        TextView refresh = text("Refresh", 14, true, ACCENT);
+        refresh.setPadding(dp(8), dp(10), dp(12), dp(10));
+        refresh.setClickable(true);
+        refresh.setOnClickListener(v -> rebuildCurrent());
+        actions.addView(refresh);
+        TextView copy = text("Copy", 14, true, ACCENT);
+        copy.setPadding(dp(8), dp(10), dp(12), dp(10));
+        copy.setClickable(true);
+        copy.setOnClickListener(v -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Smooth internal log", AppLog.dump()));
+                toast("Internal log copied (" + AppLog.size() + " lines)");
+            } catch (Exception e) {
+                toast("Couldn't copy the log: " + e.getMessage());
+            }
+        });
+        actions.addView(copy);
+        TextView share = text("Share", 14, true, ACCENT);
+        share.setPadding(dp(8), dp(10), dp(12), dp(10));
+        share.setClickable(true);
+        share.setOnClickListener(v -> {
+            try {
+                String text = AppLog.dump();
+                if (text.isEmpty()) { toast("Log is empty"); return; }
+                Intent i = new Intent(Intent.ACTION_SEND);
+                i.setType("text/plain");
+                i.putExtra(Intent.EXTRA_SUBJECT, "Smooth internal log");
+                i.putExtra(Intent.EXTRA_TEXT, text.length() > 100_000 ? text.substring(text.length() - 100_000) : text);
+                startActivity(Intent.createChooser(i, "Share internal log"));
+            } catch (Exception e) {
+                toast("Couldn't share the log: " + e.getMessage());
+            }
+        });
+        actions.addView(share);
+        TextView clear = text("Clear", 14, true, RED);
+        clear.setPadding(dp(8), dp(10), dp(8), dp(10));
+        clear.setClickable(true);
+        clear.setOnClickListener(v -> {
+            AppLog.clear();
+            AppLog.i("Smooth", "log cleared by user");
+            toast("Internal log cleared");
+            rebuildCurrent();
+        });
+        actions.addView(clear);
+        c.addView(actions);
+        p.addView(c);
+
+        LinearLayout logCard = card();
+        logCard.addView(text("Latest lines", 14, true, INK));
+        TextView body = text(AppLog.size() == 0 ? "No log lines yet — compress a video and the attempt details will appear here."
+                : AppLog.dump(500), 11, false, INK);
+        body.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
+        body.setTextIsSelectable(true);
+        LinearLayout.LayoutParams bLp = matchWrap(); bLp.topMargin = dp(8);
+        body.setLayoutParams(bLp);
+        logCard.addView(body);
+        p.addView(logCard);
+        return p;
+    }
+
     // ------------------------------------------------------------------ SETTINGS
 
     private LinearLayout buildSettings() {
@@ -1490,7 +1639,7 @@ public final class MainActivity extends Activity {
         List<CustomPreset> presets = prefs.presets();
         sectionHead(shrink, "Custom presets",
                 presets.isEmpty() ? "" : presets.size() + " saved");
-        TextView cpNote = text("Make your own resolution + bitrate + codec combination. Custom presets may be selected as a global mode or per folder.", 12.5f, false, MUTED);
+        TextView cpNote = text("Make your own size (720p, 854x480…), quality/CRF, bitrate, codec, fps, keyframe and audio combination. Custom presets may be selected as a global mode, per folder or per video.", 12.5f, false, MUTED);
         LinearLayout.LayoutParams cpNp = matchWrap(); cpNp.topMargin = dp(4);
         shrink.addView(cpNote, cpNp);
         for (final CustomPreset cp : presets) addCustomPresetRow(shrink, cp);
@@ -1605,7 +1754,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout about = card();
         about.addView(text("About Smooth", 16, true, INK));
-        TextView ab = text("Version 1.3.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
+        TextView ab = text("Version 1.4.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
                 13.5f, false, MUTED);
         LinearLayout.LayoutParams abLp = matchWrap(); abLp.topMargin = dp(4);
         about.addView(ab, abLp);
@@ -1624,6 +1773,11 @@ public final class MainActivity extends Activity {
         clear.setLayoutParams(clLp);
         clear.setOnClickListener(v -> confirmClearHistory());
         about.addView(clear);
+        LinearLayout viewLog = primaryButton("View internal log", R.drawable.ic_log);
+        LinearLayout.LayoutParams vlLp = matchWrap(); vlLp.topMargin = dp(10);
+        viewLog.setLayoutParams(vlLp);
+        viewLog.setOnClickListener(v -> showTab(Tab.LOGS));
+        about.addView(viewLog);
         p.addView(about);
         return p;
     }
@@ -1757,7 +1911,9 @@ public final class MainActivity extends Activity {
         v.setOrientation(LinearLayout.VERTICAL);
         v.setPadding(dp(24), dp(20), dp(24), dp(4));
         v.addView(text(editing ? "Edit \"" + existing.name + "\"" : "New custom preset", 16, true, INK));
-        TextView note = text("Name the combination, then pick a resolution cap, bitrate, codec and frame rate.", 12.5f, false, MUTED);
+        TextView note = text("Name the combination, then set size, quality/CRF, bitrate, codec, fps, keyframes and audio. "
+                + "Custom size: type 720p (height 720, width auto), 854w, 480h, 1280 (longest side) or an exact 854x480. "
+                + "Blank custom fields fall back to the dropdown above them.", 12.5f, false, MUTED);
         LinearLayout.LayoutParams nLpv = matchWrap(); nLpv.topMargin = dp(4);
         v.addView(note, nLpv);
 
@@ -1774,21 +1930,59 @@ public final class MainActivity extends Activity {
         final int[] bitrates = {0, 250, 500, 750, 1000, 1500, 2000, 3000, 5000, 8000, 12000};
         final String[] bitrateLabels = {"Auto (from source)", "250 kbps", "500 kbps", "750 kbps", "1 Mbps",
                 "1.5 Mbps", "2 Mbps", "3 Mbps", "5 Mbps", "8 Mbps", "12 Mbps"};
-        final int[] fpsOpts = {0, 24, 30, 60};
-        final String[] fpsLabels = {"Original", "24 fps", "30 fps", "60 fps"};
+        final int[] fpsOpts = {0, 24, 30, 48, 60, 120};
+        final String[] fpsLabels = {"Original", "24 fps", "30 fps", "48 fps", "60 fps", "120 fps"};
         final String[] codecLabels = {"Auto", "H.264", "HEVC"};
+        final String[] qualityLabels = {"Auto (bitrate)", "CBR (fixed bitrate)", "VBR (variable bitrate)", "CQ / CRF (quality)"};
+        final int[] gopOpts = {0, 1, 2, 5, 10};
+        final String[] gopLabels = {"Auto (every 2s)", "Every 1s", "Every 2s", "Every 5s", "Every 10s"};
+        final int[] audioOpts = {0, 64, 96, 128, 192, 256};
+        final String[] audioLabels = {"Auto (copy AAC / 128k)", "64 kbps", "96 kbps", "128 kbps", "192 kbps", "256 kbps"};
 
         Spinner capDrop = fieldDropdown(v, "Resolution cap", capLabels,
                 editing ? indexOfVal(caps, existing.capLong) : 0);
+        String sizePrefill = "";
+        if (editing) {
+            if (existing.dimKind != CustomPreset.DIM_LONGEST) {
+                sizePrefill = existing.dimensionText();
+            } else if (existing.capLong > 0 && indexOfVal(caps, existing.capLong) == 0 && caps[0] != existing.capLong) {
+                sizePrefill = String.valueOf(existing.capLong);
+            }
+        }
+        final EditText sizeText = fieldText(v, "Custom size (optional)", "720p, 854w, 1280 or 854x480",
+                InputType.TYPE_CLASS_TEXT, sizePrefill);
+        Spinner qualitySp = fieldDropdown(v, "Quality mode", qualityLabels,
+                editing ? Math.max(0, Math.min(3, existing.qualityMode)) : 0);
+        final EditText crfText = fieldText(v, "CRF for CQ mode (optional)", "0-51, lower = better (blank = auto)",
+                InputType.TYPE_CLASS_NUMBER,
+                editing && existing.crf >= 0 ? String.valueOf(existing.crf) : "");
         Spinner brDrop = fieldDropdown(v, "Video bitrate", bitrateLabels,
                 editing ? indexOfVal(bitrates, existing.bitrateKbps) : 0);
+        String brPrefill = "";
+        if (editing && existing.bitrateKbps > 0 && !containsVal(bitrates, existing.bitrateKbps)) {
+            brPrefill = String.valueOf(existing.bitrateKbps);
+        }
+        final EditText brText = fieldText(v, "Or exact bitrate kbps (optional)", "e.g. 1800",
+                InputType.TYPE_CLASS_NUMBER, brPrefill);
         Spinner codecSp = fieldDropdown(v, "Codec", codecLabels,
                 editing ? existing.codec : 0);
         Spinner fpsSp = fieldDropdown(v, "Frame rate", fpsLabels,
                 editing ? indexOfVal(fpsOpts, existing.fps) : 0);
+        String fpsPrefill = "";
+        if (editing && existing.fps > 0 && !containsVal(fpsOpts, existing.fps)) {
+            fpsPrefill = String.valueOf(existing.fps);
+        }
+        final EditText fpsText = fieldText(v, "Or exact fps (optional)", "e.g. 25",
+                InputType.TYPE_CLASS_NUMBER, fpsPrefill);
+        Spinner gopSp = fieldDropdown(v, "Keyframe interval", gopLabels,
+                editing ? indexOfVal(gopOpts, existing.gopSeconds) : 0);
+        Spinner audioSp = fieldDropdown(v, "Audio bitrate", audioLabels,
+                editing ? indexOfVal(audioOpts, existing.audioBitrateKbps) : 0);
 
+        ScrollView sv = new ScrollView(this);
+        sv.addView(v);
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setView(v)
+                .setView(sv)
                 .setPositiveButton("Save", null)
                 .setNegativeButton("Cancel", null)
                 .create();
@@ -1805,11 +1999,54 @@ public final class MainActivity extends Activity {
                 toast("Give the preset a name first");
                 return;
             }
+            final int[] dimSpec;
+            try {
+                dimSpec = CustomPreset.parseDimension(sizeText.getText() == null ? "" : sizeText.getText().toString());
+            } catch (IllegalArgumentException ex) {
+                toast("Custom size: " + ex.getMessage());
+                return;
+            }
+            final Integer exactBitrate;
+            final Integer exactFps;
+            final Integer exactCrf;
+            try {
+                exactBitrate = parseOptionalInt(brText);
+                if (exactBitrate != null && (exactBitrate < 50 || exactBitrate > 50000)) {
+                    toast("Bitrate must be 50-50000 kbps");
+                    return;
+                }
+                exactFps = parseOptionalInt(fpsText);
+                if (exactFps != null && (exactFps < 1 || exactFps > 240)) {
+                    toast("FPS must be 1-240");
+                    return;
+                }
+                exactCrf = parseOptionalInt(crfText);
+                if (exactCrf != null && (exactCrf < 0 || exactCrf > 51)) {
+                    toast("CRF must be 0-51 (lower = better quality)");
+                    return;
+                }
+            } catch (NumberFormatException nfe) {
+                toast("Numbers only in the custom fields");
+                return;
+            }
+            int capVal = caps[capDrop.getSelectedItemPosition()];
+            int brVal = exactBitrate != null ? exactBitrate : bitrates[brDrop.getSelectedItemPosition()];
+            int fpsVal = exactFps != null ? exactFps : fpsOpts[fpsSp.getSelectedItemPosition()];
             CustomPreset cp = new CustomPreset(n,
-                    caps[capDrop.getSelectedItemPosition()],
-                    bitrates[brDrop.getSelectedItemPosition()],
+                    capVal,
+                    brVal,
                     codecSp.getSelectedItemPosition(),
-                    fpsOpts[fpsSp.getSelectedItemPosition()]);
+                    fpsVal);
+            cp.qualityMode = qualitySp.getSelectedItemPosition();
+            cp.crf = exactCrf != null ? exactCrf : CustomPreset.CRF_AUTO;
+            cp.gopSeconds = gopOpts[gopSp.getSelectedItemPosition()];
+            cp.audioBitrateKbps = audioOpts[audioSp.getSelectedItemPosition()];
+            if (dimSpec != null) {
+                cp.applyDimension(dimSpec);
+            } else {
+                cp.dimKind = CustomPreset.DIM_LONGEST;
+                cp.dimValue = cp.capLong;
+            }
             prefs.upsertPreset(cp);
             if (editing && existing.name.equals(prefs.activePresetName())) prefs.setActivePresetName(n);
             toast(editing ? "Preset updated" : "Preset saved");
@@ -1817,6 +2054,33 @@ public final class MainActivity extends Activity {
             rebuildCurrent();
         }));
         dlg.show();
+    }
+
+    private boolean containsVal(int[] arr, int v) {
+        for (int a : arr) if (a == v) return true;
+        return false;
+    }
+
+    /** Blank field -> null; otherwise the parsed integer (throws NumberFormatException). */
+    private Integer parseOptionalInt(EditText et) {
+        String s = et.getText() == null ? "" : et.getText().toString().trim();
+        if (s.isEmpty()) return null;
+        return Integer.valueOf(Integer.parseInt(s));
+    }
+
+    private EditText fieldText(LinearLayout container, String label, String hint, int inputType, String prefill) {
+        TextView t = text(label, 13, true, ACCENT_DARK);
+        LinearLayout.LayoutParams tl = matchWrap(); tl.topMargin = dp(12);
+        container.addView(t, tl);
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setSingleLine(true);
+        et.setInputType(inputType);
+        if (prefill != null && !prefill.isEmpty()) et.setText(prefill);
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        et.setLayoutParams(el);
+        container.addView(et);
+        return et;
     }
 
     private Spinner fieldDropdown(LinearLayout container, String label, String[] items, int sel) {
@@ -1929,7 +2193,7 @@ public final class MainActivity extends Activity {
                 .setTitle("Shrink this video?")
                 .setView(body)
                 .setPositiveButton("Compress now", (d, w) -> confirmCompressOne(c))
-                .setNeutralButton("Skip", (d, w) -> skipCandidate(c))
+                .setNeutralButton("Cancel shrink", (d, w) -> skipCandidate(c))
                 .setNegativeButton("Close", null);
         dlgRef[0] = b.create();
         dlgRef[0].show();
@@ -2178,14 +2442,65 @@ public final class MainActivity extends Activity {
     }
 
     private void skipCandidate(final ScanEngine.Candidate c) {
+        if (CompressService.running) {
+            toast("Cancel the running batch first (Cancel batch above)");
+            return;
+        }
         addSkippedEntry(c);
         candidates.remove(c);
-        toast("Skipped — Smooth won't offer it again unless the file changes");
+        selectedKeys.remove(candKey(c));
+        toast("Shrink cancelled for " + c.name + " — won't be offered again unless the file changes");
         rebuildCurrent();
         rebuildTabBar();
     }
 
+    /** Batch-cancel the selected waiting videos (confirm first). */
+    private void confirmCancelSelected() {
+        if (CompressService.running) {
+            toast("Cancel the running batch first (Cancel batch above)");
+            return;
+        }
+        if (selectedKeys.isEmpty()) return;
+        int n = selectedKeys.size();
+        new AlertDialog.Builder(this)
+                .setTitle("Cancel shrink for " + n + " video" + (n == 1 ? "" : "s") + "?")
+                .setMessage("They will be removed from the waiting list and marked skipped, so Smooth won't offer them again unless the files change. "
+                        + "You can bring any of them back anytime from History (“Re-shrink with current preset…”). Files on disk are not touched.")
+                .setPositiveButton("Cancel shrink", (d, w) -> skipSelected())
+                .setNegativeButton("Keep waiting", null)
+                .show();
+    }
+
+    /** Cancel shrink for EVERY waiting video at once (confirm first). */
+    private void confirmCancelAllWaiting() {
+        if (CompressService.running) {
+            toast("Cancel the running batch first (Cancel batch above)");
+            return;
+        }
+        if (candidates.isEmpty()) return;
+        new AlertDialog.Builder(this)
+                .setTitle("Cancel shrink for all " + candidates.size() + " waiting videos?")
+                .setMessage("The waiting list will be emptied and every video marked skipped, so Smooth won't offer them again unless the files change. "
+                        + "Any of them can be brought back from History (“Re-shrink with current preset…”). Files on disk are not touched.")
+                .setPositiveButton("Cancel all shrink", (d, w) -> {
+                    int n = candidates.size();
+                    for (ScanEngine.Candidate c : candidates) addSkippedEntry(c);
+                    candidates.clear();
+                    clearSelection();
+                    AppLog.i("Smooth", "batch cancel: removed all " + n + " waiting videos");
+                    toast("Shrink cancelled for all " + n + " videos — waiting list is empty");
+                    rebuildCurrent();
+                    rebuildTabBar();
+                })
+                .setNegativeButton("Keep waiting", null)
+                .show();
+    }
+
     private void compressSelected() {
+        if (CompressService.running) {
+            toast("A batch is already running — cancel it first (Cancel batch above)");
+            return;
+        }
         List<ScanEngine.Candidate> list = new ArrayList<>();
         for (ScanEngine.Candidate c : candidates) if (selectedKeys.contains(candKey(c))) list.add(c);
         clearSelection();
@@ -2199,7 +2514,8 @@ public final class MainActivity extends Activity {
         for (ScanEngine.Candidate c : list) addSkippedEntry(c);
         candidates.removeAll(list);
         clearSelection();
-        toast("Skipped " + list.size() + " video" + (list.size() == 1 ? "" : "s"));
+        AppLog.i("Smooth", "batch cancel: removed " + list.size() + " selected waiting videos");
+        toast("Shrink cancelled for " + list.size() + " video" + (list.size() == 1 ? "" : "s"));
         rebuildCurrent();
         rebuildTabBar();
     }
@@ -2228,6 +2544,12 @@ public final class MainActivity extends Activity {
 
     private void startCompress(final List<ScanEngine.Candidate> queue) {
         if (queue == null || queue.isEmpty()) return;
+        if (CompressService.running) {
+            // The service ignores a second start while running, which would
+            // silently drop this queue. Say so instead.
+            toast("A batch is already running — cancel it first (Cancel batch above)");
+            return;
+        }
         // probe SAF candidates up front would need copies; the service probes its temp copy.
         afterNotif = () -> {
             CompressService.pendingQueue = new ArrayList<>(queue);

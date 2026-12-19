@@ -295,16 +295,55 @@ logcat, tag `Smooth`). The new failure line contains
 `fed=0` → decoder side; `fed>0, out=0` → encoder accepted frames and
 stayed silent; `out>0, muxStarted=false` → muxer never started.
 
-## 11. Release shape from v1.3.0 on
+## 11. Reproducing v1.4.0 (encoder ladder, Logs tab, batch cancel, typed sizes/CRF)
+
+The host-test class list gained `AppLog`:
+
+```bash
+javac -nowarn -d /tmp/hc \
+  app/src/main/java/app/smooth/{VideoProbe,ScanEngine,Ledger,CompressPlanner,CustomPreset,FolderEntry,EncoderDiagnostics,AppLog}.java \
+  tools/host-test/TestMain.java
+java -Dfixtures=$PWD/tools/host-test/fixtures -cp /tmp/hc app.smooth.TestMain
+# expect: passed=70 failed=0
+```
+
+What to read in `Transcoder.java` when auditing the ladder:
+
+| Area | Invariant |
+|---|---|
+| `transcode()` | builds attempts per mime from advertised formats, walks them in order, moves on only for attempt-scoped failures (`EncoderDiagnostics.isAttemptFailure`) |
+| `attemptsFor` (EncoderDiagnostics) | flexible-image/rich -> semi-planar-byte/rich -> planar-byte/rich -> flexible-image/plain -> semi-planar-byte/plain, filtered by advertised formats |
+| decode loop | `monotonicPts` before feeding; early abort at 300 fed frames with `framesOut == 0` |
+| `configureEncoder(attempt)` | GOP from plan, CQ quality from CRF mapping (`cqQualityForCrf`), plain attempts are strict CBR (+Baseline on AVC) |
+| audio | `plan.audioReencodeBitrate > 0` forces re-encode at that bitrate instead of AAC copy |
+
+Guest checks (UI regression only; the guest still cannot reach an encoder):
+
+```bash
+$P cmd click_text "Logs"; sleep 1     # internal log page: Refresh/Copy/Share/Clear
+$P shot --frame-dir "$D/frames" --out "$E/v140-logs.png"
+$P cmd click_text "Home"; sleep 1
+$P cmd click_text "Select"; sleep 1   # selection bar: Compress/Cancel shrink/All/Done
+$P cmd click_text "All"; sleep 1
+$P cmd click_text "Cancel shrink"; sleep 1   # confirm dialog
+```
+
+Real verification: on a phone with the reported failure, compress one
+video and read **Logs**. A healthy ladder shows either attempt 1
+producing output, or `attempt N failed … fed=300 out=0 … earlyAbort=true`
+followed by the next attempt succeeding. If every attempt fails, the log
+contains every encoder's advertised format list and counters.
+
+## 12. Release shape from v1.3.0 on
 
 ```bash
 cd app/build/outputs/apk/release
 sha256sum *.apk > SHA256SUMS.txt
-gh release create v1.3.1 ./*.apk ./SHA256SUMS.txt \
-  --title "Smooth v1.3.1" --notes-file RELEASE_NOTES_131.md
+gh release create v1.4.0 ./*.apk ./SHA256SUMS.txt \
+  --title "Smooth v1.4.0" --notes-file RELEASE_NOTES_140.md
 ```
 
 Do **not** attach screenshots: they live in `docs/SCREENSHOTS.md`
 (gallery) and `test-evidence/` (raw frames). Verify with
-`gh release view v1.3.1 --json assets` (3 assets) and
+`gh release view v1.4.0 --json assets` (3 assets) and
 `curl -sI https://github.com/ampl0/smooth/releases/latest` (302).
