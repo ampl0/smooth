@@ -410,6 +410,25 @@ public final class TestMain {
                         && ScanEngine.dedupeCandidates(new java.util.ArrayList<>()).isEmpty(),
                 "empty");
 
+        // ---- v1.4.1 learned encoder config (preferAttempt)
+        EncoderDiagnostics.Attempt semiRich = new EncoderDiagnostics.Attempt(
+                "video/hevc", EncoderDiagnostics.CF_SEMIPLANAR, false, false);
+        check("attempt key format", semiRich.key().equals("video/hevc|21|0|0"), semiRich.key());
+        java.util.List<EncoderDiagnostics.Attempt> learned = EncoderDiagnostics.preferAttempt(
+                atts, "video/avc|21|0|0");
+        check("preferAttempt moves learned config first",
+                learned.size() == atts.size()
+                        && learned.get(0).label().equals("semi-planar-byte/rich")
+                        && learned.get(1).label().equals("flexible-image/rich"),
+                learned.get(0).label());
+        java.util.List<EncoderDiagnostics.Attempt> unlearned = EncoderDiagnostics.preferAttempt(
+                atts, "video/avc|99|0|0");
+        check("preferAttempt unknown key keeps order",
+                unlearned.size() == atts.size()
+                        && unlearned.get(0).label().equals("flexible-image/rich")
+                        && EncoderDiagnostics.preferAttempt(null, "x").isEmpty(),
+                "unchanged");
+
         System.out.println("----");
         System.out.println("passed=" + passed + " failed=" + failed);
         System.exit(failed == 0 ? 0 : 1);

@@ -1,3 +1,5 @@
 Fixes the progress bar running twice for each video. Progress was reported from decoder timestamps on every encoder attempt, so when the first encoder configuration produced no frames (the Qualcomm flexible-input issue fixed in 1.4.0) the bar filled for the dead attempt, restarted, and filled again for the attempt that actually worked. Progress now only moves once the current encoder attempt has emitted a frame, and the notification shows which encoder configuration is being tried.
 
 Also deduplicates the waiting queue by path+size, so overlapping watched folders can no longer queue the same file twice and compress the already-shrunk output a second time.
+
+The encoder configuration that works on your device is now remembered, so later files start with it directly instead of retrying configurations that produce no frames.

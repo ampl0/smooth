@@ -11,7 +11,13 @@ Progress was reported from the **decoder's** timestamps on every encoder attempt
 
 ### Also in this release
 
-- Host tests: **72 checks** (2 new for queue de-duplication).
+- **The app learns your device's working encoder configuration.** The
+  reporter's 1.4.0 log showed every file re-trying the dead flexible
+  path first (300 frames, ~3-10 s wasted) before the working NV12 path.
+  The configuration that produces frames is now remembered per codec,
+  so from the second file on, compression starts with the working
+  configuration: one progress run, no wasted pass.
+- Host tests: **75 checks** (queue de-duplication + learned-config ordering).
 - Still fully offline, no INTERNET permission, zero dependencies. Release assets remain APKs + `SHA256SUMS.txt` only.
 
 ### Downloads

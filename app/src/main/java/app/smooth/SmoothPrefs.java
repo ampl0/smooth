@@ -228,6 +228,19 @@ public final class SmoothPrefs {
         return ok;
     }
 
+    /** Learned working encoder configuration per output mime (v1.4.1):
+     *  the Attempt.key() that last produced frames on this device. Lets
+     *  later compressions skip configurations already proven silent. */
+    public String preferredAttemptFor(String mime) {
+        if (mime == null || mime.isEmpty()) return "";
+        return sp.getString("enc_pref_" + mime, "");
+    }
+
+    public void setPreferredAttemptFor(String mime, String attemptKey) {
+        if (mime == null || mime.isEmpty() || attemptKey == null || attemptKey.isEmpty()) return;
+        sp.edit().putString("enc_pref_" + mime, attemptKey).apply();
+    }
+
     public boolean notifAsked() { return sp.getBoolean("notif_asked", false); }
     public void setNotifAsked(boolean v) { sp.edit().putBoolean("notif_asked", v).apply(); }
 
@@ -247,6 +260,7 @@ public final class SmoothPrefs {
             p.outputMime = resolveOutputMime();
         }
         p.gentle = gentle();
+        p.preferredAttempt = preferredAttemptFor(p.outputMime);
         if ("video/hevc".equals(p.outputMime)) p.summary = p.summary + " · HEVC";
         return p;
     }

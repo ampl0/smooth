@@ -70,5 +70,8 @@ PASS applog clear empties  size=0
 PASS ledger long error round-trip  len=562
 PASS dedupeCandidates keeps first per path+size  size=2
 PASS dedupeCandidates null/empty safe  empty
+PASS attempt key format  video/hevc|21|0|0
+PASS preferAttempt moves learned config first  semi-planar-byte/rich
+PASS preferAttempt unknown key keeps order  unchanged
 ----
-passed=72 failed=0
+passed=75 failed=0

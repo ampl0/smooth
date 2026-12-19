@@ -208,6 +208,12 @@ public final class CompressService extends Service {
             if (tmpSrc != null && tmpSrc.exists()) tmpSrc.delete();
         }
         if (res.outBytes <= 0) throw new java.io.IOException("compression produced an empty file");
+        if (res.attemptKey != null && !res.attemptKey.isEmpty()) {
+            // Remember which encoder configuration works on this device so
+            // the next file starts there instead of re-trying silent ones.
+            prefs.setPreferredAttemptFor(plan.outputMime, res.attemptKey);
+            AppLog.i(TAG, "learned encoder config for " + plan.outputMime + ": " + res.attemptKey);
+        }
 
         String newPath;
         boolean replacedOriginal = false;

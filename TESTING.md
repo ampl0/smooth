@@ -323,8 +323,8 @@ Evidence: test-evidence/v140-*.png.
 ## v1.4.1 (progress gating + queue dedupe)
 
 ```
-Host: 72/72 PASS (test-evidence/host-test.txt; 2 new dedupeCandidates
-  checks). The progress gating itself is Transcoder/CompressService
+Host: 75/75 PASS (test-evidence/host-test.txt; new dedupeCandidates and
+  learned-config preferAttempt/key checks). The progress gating itself is Transcoder/CompressService
   wiring (framesOut>0 gate + onStatus), compile-verified via Gradle;
   the guest cannot run a real encode to show the bar moving, and its
   compress attempt still stops at the guest extractor limit, which now

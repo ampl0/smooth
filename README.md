@@ -59,6 +59,9 @@ demo clip:
 - **Waiting queue de-duplicated.** Overlapping watched folders could
   queue the same file twice (compress it, then compress the output
   again). Candidates are now deduped by path+size.
+- **Learns your device's working encoder config.** After a file proves
+  which encoder input path works (e.g. NV12 after flexible fails),
+  later files start there directly instead of re-trying dead paths.
 
 ### Earlier: 1.4.0
 

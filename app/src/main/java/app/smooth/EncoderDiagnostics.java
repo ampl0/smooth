@@ -56,6 +56,12 @@ public final class EncoderDiagnostics {
             return colorFormatName(colorFormat) + (imageInput ? "-image" : "-byte")
                     + (plain ? "/plain" : "/rich");
         }
+
+        /** Stable identity used to remember a working configuration
+         *  per device (SmoothPrefs "enc_pref_<mime>"). */
+        public String key() {
+            return mime + "|" + colorFormat + "|" + (imageInput ? "1" : "0") + "|" + (plain ? "1" : "0");
+        }
     }
 
     /**
@@ -80,6 +86,31 @@ public final class EncoderDiagnostics {
         if (planar) out.add(new Attempt(mime, CF_PLANAR, false, false));
         if (flex) out.add(new Attempt(mime, CF_FLEXIBLE, true, true));
         if (semi) out.add(new Attempt(mime, CF_SEMIPLANAR, false, true));
+        return out;
+    }
+
+    /**
+     * Return the ladder with the remembered-working attempt (by key())
+     * moved to the front, keeping the rest as fallbacks in order. Unknown
+     * or empty keys return the ladder unchanged. This is the v1.4.1
+     * "learned config": after one file proves flexible-Image input is
+     * silently dead on this device (and NV12 byte input works), later
+     * files start at NV12 instead of re-decoding 300 frames into a dead
+     * encoder first - one progress run, no wasted pass.
+     */
+    public static java.util.List<Attempt> preferAttempt(java.util.List<Attempt> attempts, String key) {
+        java.util.List<Attempt> out = new ArrayList<>();
+        if (attempts == null) return out;
+        Attempt found = null;
+        for (Attempt a : attempts) {
+            if (a != null && key != null && key.equals(a.key())) found = a;
+        }
+        if (found == null) {
+            out.addAll(attempts);
+            return out;
+        }
+        out.add(found);
+        for (Attempt a : attempts) if (a != found) out.add(a);
         return out;
     }
 

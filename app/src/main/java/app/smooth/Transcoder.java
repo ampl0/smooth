@@ -48,6 +48,8 @@ public final class Transcoder {
         public boolean audioCopied;
         public boolean audioReencoded;
         public boolean audioPresent;
+        /** Attempt.key() of the configuration that produced this result (v1.4.1 learning). */
+        public String attemptKey = "";
     }
 
     public static final class Cancelled extends Exception {
@@ -85,6 +87,7 @@ public final class Transcoder {
     private String encName = "?";
     private String encMimeUsed = "?";
     private String encAttemptLabel = "?";
+    private EncoderDiagnostics.Attempt currentAttempt;
     private int framesOut = 0;
     private int encOutBuffers = 0;      // every ei>=0 dequeue, incl. codec-config
     private long encOutBytesTotal = 0;  // sum of BufferInfo.size over those
@@ -371,6 +374,7 @@ public final class Transcoder {
         this.encName = e.getName();
         this.encMimeUsed = encMime;
         this.encAttemptLabel = att.label();
+        this.currentAttempt = att;
         log("encoder: " + e.getName() + " · " + encMime + " · " + att.label() + " (" + cf + ")"
                 + " · " + dstW + "x" + dstH + " fps=" + fps + " @" + plan.videoBitrate + " bps"
                 + " · " + modeDesc + " · gop=" + gop
@@ -632,6 +636,10 @@ public final class Transcoder {
             log("encoder formats for " + m + ": [" + EncoderDiagnostics.colorFormatList(adv) + "]");
             attempts.addAll(EncoderDiagnostics.attemptsFor(m, adv));
         }
+        attempts = EncoderDiagnostics.preferAttempt(attempts, plan.preferredAttempt);
+        if (plan.preferredAttempt != null && !plan.preferredAttempt.isEmpty()) {
+            log("encoder learned config first: " + plan.preferredAttempt);
+        }
         IOException last = null;
         for (int i = 0; i < attempts.size(); i++) {
             checkCancel();
@@ -667,6 +675,7 @@ public final class Transcoder {
         MediaExtractor exV = new MediaExtractor();
         MediaCodec dec = null;
         Result res = new Result();
+        currentAttempt = null;
         try {
             try {
                 exV.setDataSource(in.getAbsolutePath());
@@ -975,6 +984,7 @@ public final class Transcoder {
 
             res.outBytes = out.length();
             res.frames = framesEncoded;
+            res.attemptKey = currentAttempt != null ? currentAttempt.key() : "";
             if (framesEncoded == 0 || res.outBytes <= 0) {
                 // The message keeps its historic prefix and adds every number
                 // that tells the failure shapes apart: fed=0 means the

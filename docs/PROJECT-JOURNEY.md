@@ -505,3 +505,12 @@ second mechanism was quieter: overlapping watched folders could queue
 the same path twice, compressing the already-shrunk output as the
 "next" job. Candidates are now deduped by path+size at scan merge and
 again in the service.
+The reporter's own 1.4.0 log then showed the remaining cost precisely:
+every file paid attempt 1's 300-frame decode (~3–10 s) before attempt 2
+(NV12 byte input) succeeded instantly — `muxer started` by frame 2, on
+all seven files, both batches saved. So v1.4.1 also *learns*: the
+configuration that produced frames is remembered per codec
+(`SmoothPrefs.enc_pref_<mime>`) and moved to the front of the ladder
+next time. On that phone, file two onward starts at NV12 — one progress
+run, no wasted pass. The ladder still falls back through every other
+configuration if the learned one ever stops working.

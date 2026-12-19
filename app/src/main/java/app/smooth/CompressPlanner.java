@@ -43,6 +43,7 @@ public final class CompressPlanner {
         public int audioReencodeBitrate = 0; // >0 = re-encode audio at this bitrate (forces re-encode)
         public boolean exactDims = false; // EXACT custom size: transcoder uses width/height verbatim
         public boolean keepOriginalRes = false; // LOSSLESS only: transcoder keeps source resolution
+        public String preferredAttempt = ""; // learned working encoder config key for outputMime (v1.4.1)
 
         public String dimsLabel() { return width + "×" + height; }
     }
