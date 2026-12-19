@@ -488,3 +488,20 @@ exact `854x480`), and **full quality control** (CBR/VBR/CQ, user CRF
 keyframe interval, audio bitrate). The host suite grew 49 → 70 checks;
 the guest remains a UI regression rig because it has no extractor, and
 the docs say so.
+
+## 15. v1.4.1 — why the bar ran twice
+
+A fair question after 1.4.0: "the progress bar completes, then starts
+again — for every file." Two mechanisms, both real. The obvious one is
+the ladder itself: progress was reported from decoder timestamps, so
+the silently-dead first attempt (flexible input on the reporter's
+Qualcomm encoders) filled the bar while decoding into nothing, hit the
+300-frame early abort, and the working NV12 attempt filled it again.
+Progress was measuring *decoding*, not *encoding*. v1.4.1 gates progress
+on the attempt having emitted a frame and labels each try
+("trying encoder semi-planar-byte/rich (2/5)"), so the bar moves once —
+when the attempt that will save the file is actually working. The
+second mechanism was quieter: overlapping watched folders could queue
+the same path twice, compressing the already-shrunk output as the
+"next" job. Candidates are now deduped by path+size at scan merge and
+again in the service.

@@ -320,6 +320,24 @@ Guest (final v1.4.0 APK, cold pengu profile, seeded demo file):
 Evidence: test-evidence/v140-*.png.
 ```
 
+## v1.4.1 (progress gating + queue dedupe)
+
+```
+Host: 72/72 PASS (test-evidence/host-test.txt; 2 new dedupeCandidates
+  checks). The progress gating itself is Transcoder/CompressService
+  wiring (framesOut>0 gate + onStatus), compile-verified via Gradle;
+  the guest cannot run a real encode to show the bar moving, and its
+  compress attempt still stops at the guest extractor limit, which now
+  also exercises the onProgress(0)/onStatus attempt-start path without
+  crashing. A short guest launch regression pass was run on the final
+  APK (Home/Logs render, no crash).
+Mechanism (code-read): progress was emitted from decoder pts on every
+  ladder attempt (Transcoder decode loop), so a silent attempt filled
+  the bar and the next attempt restarted it. v1.4.1 gates emission on
+  framesOut>0, resets to 0 with an attempt status at each try, and
+  lands on 100% after a successful flush-only encode.
+```
+
 ## Layer 4: real device (not done here)
 
 Actual transcode quality/speed, SAF write-back + delete, preset-folder

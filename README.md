@@ -48,7 +48,20 @@ demo clip:
 5. **History** remembers every compression, failure, skip — and every file
    you delete from there stays as a tombstone entry.
 
-## What's new in 1.4.0
+## What's new in 1.4.1
+
+- **Progress bar no longer runs twice per video.** It was driven by
+  decoder timestamps on every encoder attempt, so a silently-failing
+  first configuration filled the bar, restarted it, and the working
+  configuration filled it again. Progress now only moves once the
+  current encoder attempt is actually emitting frames, and the status
+  line says which configuration is being tried.
+- **Waiting queue de-duplicated.** Overlapping watched folders could
+  queue the same file twice (compress it, then compress the output
+  again). Candidates are now deduped by path+size.
+
+### Earlier: 1.4.0
+
 
 - **"encoder produced no frames" — fixed properly.** The v1.3.1 numbers
   (`fed=817, out=0` on both H.264 and HEVC) proved the flexible-Image

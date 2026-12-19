@@ -114,6 +114,25 @@ public final class ScanEngine {
         if (c.probe != null && c.probe.fileSize <= 0) c.probe.fileSize = c.size;
     }
 
+    /**
+     * Drop duplicate candidates with the same path+size, keeping the first.
+     * Overlapping watched folders (e.g. a preset folder plus the same folder
+     * picked via the system picker) used to queue the same file twice, so
+     * it was compressed, replaced, and then compressed again as the
+     * "next" job - progress completed twice for one file.
+     */
+    public static List<Candidate> dedupeCandidates(List<Candidate> in) {
+        List<Candidate> out = new ArrayList<>();
+        if (in == null) return out;
+        Set<String> seen = new HashSet<>();
+        for (Candidate c : in) {
+            if (c == null) continue;
+            String k = c.path + "|" + c.size;
+            if (seen.add(k)) out.add(c);
+        }
+        return out;
+    }
+
     public static long totalSize(List<Candidate> cs) {
         long s = 0;
         for (Candidate c : cs) s += c.size;

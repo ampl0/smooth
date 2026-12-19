@@ -41,6 +41,17 @@ Notes on what these frames do and do not prove:
   taps (the dialog dismisses instead); those are covered by code review +
   the host planner tests, not by a screenshot.
 
+## v1.4.1 — progress gating (regression frames)
+
+| Home — v1.4.1 build | Logs after a compress attempt |
+|---|---|
+| <img src="../test-evidence/v141-home.png" width="240"> | <img src="../test-evidence/v141-logs.png" width="240"> |
+| Same UI, version 1.4.1 (8). | Attempt-start lines recorded; guest extractor limit unchanged. |
+
+Progress now only moves once the current encoder attempt emits frames
+(see `PROJECT-JOURNEY.md` §15); the guest cannot show a moving bar
+because it cannot encode, so these frames are a launch regression check.
+
 ## v1.4.0 — encoder ladder, internal log, batch cancel, typed presets
 
 | Home — batch controls | Selection mode (two-row bar) | Internal log (Logs tab) |

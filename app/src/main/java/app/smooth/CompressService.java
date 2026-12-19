@@ -71,7 +71,7 @@ public final class CompressService extends Service {
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (running) return START_NOT_STICKY;
-        final List<ScanEngine.Candidate> queue = new ArrayList<>(pendingQueue);
+        final List<ScanEngine.Candidate> queue = ScanEngine.dedupeCandidates(pendingQueue);
         pendingQueue.clear();
         if (queue.isEmpty()) { stopSelf(); return START_NOT_STICKY; }
 
@@ -196,6 +196,10 @@ public final class CompressService extends Service {
                 if (System.currentTimeMillis() - lastNotifyMs > 1500) notifyProgress(progressLabel, (int) (fraction * 100));
             }
             @Override public void onLog(String msg) { Log.i(TAG, msg); }
+            @Override public void onStatus(String msg) {
+                progressLabel = "Compressing " + cand.name + " · " + msg + "…";
+                notifyProgress(progressLabel, (int) Math.round(progress * 100));
+            }
         });
         Transcoder.Result res;
         try {

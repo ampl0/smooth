@@ -38,6 +38,8 @@ public final class Transcoder {
     public interface Listener {
         void onProgress(double fraction, long ptsUs, long durationUs);
         void onLog(String msg);
+        /** Short human status for the current encoder attempt (v1.4.1). */
+        void onStatus(String msg);
     }
 
     public static final class Result {
@@ -635,6 +637,17 @@ public final class Transcoder {
             checkCancel();
             EncoderDiagnostics.Attempt att = attempts.get(i);
             log("encoder attempt " + (i + 1) + "/" + attempts.size() + ": " + att.label() + " (" + att.mime + ")");
+            if (listener != null) {
+                // Reset the bar for this attempt and say what is being tried.
+                // Progress only starts moving once this attempt's encoder
+                // actually emits frames (see the decode loop), so a silent
+                // first attempt no longer fills the bar and then restarts it.
+                listener.onProgress(0, 0, 0);
+                if (attempts.size() > 1) {
+                    listener.onStatus("trying encoder " + att.label()
+                            + " (" + (i + 1) + "/" + attempts.size() + ")");
+                }
+            }
             try {
                 return transcodeOnce(in, out, plan, att);
             } catch (IOException e) {
@@ -870,7 +883,12 @@ public final class Transcoder {
 
                     pumpAudio(bi.presentationTimeUs);
 
-                    if (listener != null && durationUs > 0 && bi.presentationTimeUs != lastProgressPts) {
+                    // Report progress only after this attempt's encoder has
+                    // emitted at least one data sample. Reporting decoder
+                    // progress during a silent attempt made the bar fill
+                    // once for the dead attempt and again for the working
+                    // one (the "progress bar runs twice per file" bug).
+                    if (listener != null && framesOut > 0 && durationUs > 0 && bi.presentationTimeUs != lastProgressPts) {
                         lastProgressPts = bi.presentationTimeUs;
                         listener.onProgress(Math.min(1.0, (double) bi.presentationTimeUs / durationUs),
                                 bi.presentationTimeUs, durationUs);
@@ -968,6 +986,11 @@ public final class Transcoder {
                         plan.videoBitrate, outFps,
                         framesDecoded, framesOut, encOutBuffers, encOutBytesTotal,
                         muxStarted, flushTimedOut, false, res.outBytes));
+            }
+            if (listener != null && durationUs > 0) {
+                // Encoders that only emit at flush time never crossed the
+                // framesOut gate during decoding; land the bar on 100%.
+                listener.onProgress(1.0, durationUs, durationUs);
             }
             return res;
         } catch (Cancelled c) {

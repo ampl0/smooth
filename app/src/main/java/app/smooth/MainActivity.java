@@ -1754,7 +1754,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout about = card();
         about.addView(text("About Smooth", 16, true, INK));
-        TextView ab = text("Version 1.4.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
+        TextView ab = text("Version 1.4.1 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
                 13.5f, false, MUTED);
         LinearLayout.LayoutParams abLp = matchWrap(); abLp.topMargin = dp(4);
         about.addView(ab, abLp);
@@ -2609,9 +2609,10 @@ public final class MainActivity extends Activity {
             for (ScanEngine.Candidate c : keep) {
                 if (!SafFolders.isSafPath(c.path)) ScanEngine.probeCandidate(c);
             }
-            sortCandidatesList(keep);
+            final List<ScanEngine.Candidate> dedupedKeep = ScanEngine.dedupeCandidates(keep);
+            sortCandidatesList(dedupedKeep);
             candidates.clear();
-            candidates.addAll(keep);
+            candidates.addAll(dedupedKeep);
             prefs.setLastScanAt(System.currentTimeMillis());
             scanning = false;
             runOnUiThread(() -> {
@@ -2621,7 +2622,7 @@ public final class MainActivity extends Activity {
                 if (selectedKeys.isEmpty()) selectMode = false;
                 rebuildCurrent();
                 rebuildTabBar();
-                if (announce) toast(keep.isEmpty() ? "Scan done — nothing large waiting" : "Scan done — " + keep.size() + " waiting");
+                if (announce) toast(dedupedKeep.isEmpty() ? "Scan done — nothing large waiting" : "Scan done — " + dedupedKeep.size() + " waiting");
             });
         }).start();
     }

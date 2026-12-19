@@ -393,6 +393,23 @@ public final class TestMain {
                 re3.entries().size() == 1 && re3.entries().get(0).error.equals(longErr.toString()),
                 "len=" + (re3.entries().isEmpty() ? -1 : re3.entries().get(0).error.length()));
 
+        // ---- v1.4.1 candidate de-duplication (overlapping watched folders)
+        ScanEngine.Candidate dupA = new ScanEngine.Candidate();
+        dupA.path = "/x/a.mp4"; dupA.size = 100; dupA.name = "a.mp4";
+        ScanEngine.Candidate dupB = new ScanEngine.Candidate();
+        dupB.path = "/x/a.mp4"; dupB.size = 100; dupB.name = "a.mp4";
+        ScanEngine.Candidate dupC = new ScanEngine.Candidate();
+        dupC.path = "/x/a.mp4"; dupC.size = 200; dupC.name = "a.mp4";
+        java.util.List<ScanEngine.Candidate> deduped = ScanEngine.dedupeCandidates(
+                java.util.Arrays.asList(dupA, dupB, dupC, dupA));
+        check("dedupeCandidates keeps first per path+size",
+                deduped.size() == 2 && deduped.get(0) == dupA && deduped.get(1) == dupC,
+                "size=" + deduped.size());
+        check("dedupeCandidates null/empty safe",
+                ScanEngine.dedupeCandidates(null).isEmpty()
+                        && ScanEngine.dedupeCandidates(new java.util.ArrayList<>()).isEmpty(),
+                "empty");
+
         System.out.println("----");
         System.out.println("passed=" + passed + " failed=" + failed);
         System.exit(failed == 0 ? 0 : 1);

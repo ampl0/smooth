@@ -68,5 +68,7 @@ PASS applog dump(last) tail  tail 2
 PASS applog file mirror written  30045 bytes
 PASS applog clear empties  size=0
 PASS ledger long error round-trip  len=562
+PASS dedupeCandidates keeps first per path+size  size=2
+PASS dedupeCandidates null/empty safe  empty
 ----
-passed=70 failed=0
+passed=72 failed=0
