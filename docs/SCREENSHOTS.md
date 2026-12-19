@@ -41,6 +41,17 @@ Notes on what these frames do and do not prove:
   taps (the dialog dismisses instead); those are covered by code review +
   the host planner tests, not by a screenshot.
 
+## v1.5.0 — phone-care monitor + guard
+
+| Logs — Phone right now | Settings — Battery & heat guard |
+|---|---|
+| <img src="../test-evidence/v150-logs.png" width="240"> | <img src="../test-evidence/v150-settings.png" width="240"> |
+| Battery/thermal/RAM/CPU card (guest shows its real unknowns). | Guard switch + “Pause unplugged below X%” slider. |
+
+The guest has no battery sensors or extractor, so these are rendering
+checks; guard decisions are host-tested (84 checks) and real readings
+come from the phone itself.
+
 ## v1.4.1 — progress gating (regression frames)
 
 | Home — v1.4.1 build | Logs after a compress attempt |

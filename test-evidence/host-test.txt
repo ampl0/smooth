@@ -73,5 +73,14 @@ PASS dedupeCandidates null/empty safe  empty
 PASS attempt key format  video/hevc|21|0|0
 PASS preferAttempt moves learned config first  semi-planar-byte/rich
 PASS preferAttempt unknown key keeps order  unchanged
+PASS phone guard healthy proceeds  62% 36.8C NONE
+PASS phone guard pauses low unplugged battery  battery low (9% unplugged)
+PASS phone guard charging low battery proceeds  plugged
+PASS phone guard pauses hot battery even charging  battery hot (43.0°C)
+PASS phone guard pauses on thermal severe  SEVERE
+PASS phone guard gentle pauses at moderate, normal does not  MODERATE gentle-only
+PASS phone guard off never pauses  guard off
+PASS phone guard cpu percent between samples  1500ms cpu / 10000ms wall = 15%
+PASS phone guard labels and summary  phone: batt 62% unplugged temp 36.8°C thermal NONE cpu 42% smoothRAM 180 MB freeRAM 1.9 GB/5.6 GB
 ----
-passed=75 failed=0
+passed=84 failed=0

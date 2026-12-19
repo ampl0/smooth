@@ -1,0 +1,6 @@
+New phone-care monitoring and protection, really implemented end to end:
+
+- The Logs tab now has a live "Phone right now" card: battery % and charging state, battery temperature, battery health/capacity, thermal status, Smooth's own RAM (PSS) and CPU time, and free phone RAM.
+- During every batch Smooth samples the phone every 15 seconds (battery, temperature, thermal state, CPU %, RAM) into the internal log, and logs a phone summary at batch start and end, including battery drain over the batch.
+- New "Guard battery & heat" setting (on by default): compression pauses - never cancels, never restarts - while the battery is below your chosen unplugged threshold (default 15%), the battery is at least 42°C, or the phone is thermally throttling. Jobs resume automatically when the phone is back in a safe state, mid-file included. Gentle mode pauses earlier (moderate thermal).
+- Unscaled frame copies now use a bulk row-copy fast path, cutting CPU work when the output size equals the source.

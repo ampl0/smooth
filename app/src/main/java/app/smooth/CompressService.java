@@ -11,7 +11,6 @@ import android.content.IntentFilter;
 import android.content.pm.ServiceInfo;
 import android.os.BatteryManager;
 import android.os.Build;
-import android.os.PowerManager;
 import android.os.StatFs;
 import android.os.Handler;
 import android.os.IBinder;
@@ -51,11 +50,17 @@ public final class CompressService extends Service {
     public static List<ScanEngine.Candidate> pendingQueue = new ArrayList<>();
 
     private static final AtomicBoolean CANCEL = new AtomicBoolean(false);
+    /** Phone-guard pause (v1.5.0): set by the monitor thread while the
+     *  phone is hot/low; the transcoder holds its work (never cancels). */
+    private static final AtomicBoolean PAUSE = new AtomicBoolean(false);
 
     public static void cancel() {
         cancelRequested = true;
         CANCEL.set(true);
+        PAUSE.set(false);
     }
+
+    private volatile String currentFileName = "";
 
     private NotificationManager nm;
     private long lastNotifyMs = 0;
@@ -80,6 +85,8 @@ public final class CompressService extends Service {
         progressLabel = "Preparing…";
         cancelRequested = false;
         CANCEL.set(false);
+        PAUSE.set(false);
+        currentFileName = "";
         AppLog.i(TAG, "batch start: " + queue.size() + " video(s)");
 
         nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -109,16 +116,24 @@ public final class CompressService extends Service {
             finish("Waiting for charger — nothing compressed.", false);
             return;
         }
-        if (prefs.gentle() && !isCharging() && batteryPercent() < 15) {
+        // Gentle + guard OFF keeps the old finish-early behaviour; with the
+        // guard ON, waitForPhone()/the monitor pause instead of ending.
+        if (prefs.gentle() && !prefs.batteryGuard() && !isCharging() && batteryPercent() < 15) {
             finish("Paused — battery under 15% (Gentle mode). Videos stay queued.", true);
             return;
         }
+
+        PhoneGuard.Snapshot batchStart = PhoneMonitor.snapshot(this);
+        AppLog.i(TAG, "phone at batch start: " + PhoneGuard.summary(batchStart));
+        AtomicBoolean monitorStop = new AtomicBoolean(false);
+        Thread monitor = startPhoneMonitor(prefs, monitorStop);
 
         int done = 0, failed = 0;
         long totalSaved = 0;
         for (ScanEngine.Candidate cand : queue) {
             if (CANCEL.get()) break;
-            waitIfHot(prefs);
+            currentFileName = cand.name;
+            waitForPhone(prefs);
             if (CANCEL.get()) break;
             progressLabel = "Compressing " + cand.name + "…";
             progress = 0;
@@ -137,6 +152,14 @@ public final class CompressService extends Service {
             }
             progressLabel = "";
         }
+        monitorStop.set(true);
+        PAUSE.set(false);
+        currentFileName = "";
+        PhoneGuard.Snapshot batchEnd = PhoneMonitor.snapshot(this);
+        int batchCpu = PhoneGuard.cpuPercentBetween(batchStart, batchEnd);
+        AppLog.i(TAG, "phone at batch end: " + PhoneGuard.summary(batchEnd, batchCpu)
+                + (batchStart.batteryPct >= 0 && batchEnd.batteryPct >= 0
+                        ? " batteryDelta=" + (batchEnd.batteryPct - batchStart.batteryPct) + "%" : ""));
         String msg;
         if (cancelRequested) msg = "Compression cancelled.";
         else if (done == 0 && failed > 0) msg = "Couldn't compress " + failed + " video" + (failed == 1 ? "" : "s") + ". See History.";
@@ -181,7 +204,7 @@ public final class CompressService extends Service {
         CompressPlanner.Plan plan = prefs.planForCandidate(cand);
         File tmpOut = new File(workDir, "out_" + System.currentTimeMillis() + ".mp4");
         long jobStart = System.currentTimeMillis();
-        Transcoder transcoder = new Transcoder(CANCEL, new Transcoder.Listener() {
+        Transcoder transcoder = new Transcoder(CANCEL, PAUSE, new Transcoder.Listener() {
             @Override public void onProgress(double fraction, long ptsUs, long durationUs) {
                 progress = fraction;
                 long elapsed = System.currentTimeMillis() - jobStart;
@@ -289,30 +312,76 @@ public final class CompressService extends Service {
     }
 
     /**
-     * Pause briefly while the device is thermally throttling (API 29+).
-     * Threshold: SEVERE normally (when pause-when-hot is on), MODERATE in
-     * Gentle mode. Bounded: proceeds anyway after ~2 min.
+     * Before each file: wait (without cancelling anything) while the phone
+     * guard says pause - battery low unplugged, battery hot, or thermal
+     * throttling. Re-samples every 5 s and logs the phone state, so the
+     * Logs tab shows exactly why a batch is waiting. Cancel breaks out.
+     * The monitor thread maintains the same PAUSE flag during encodes.
      */
-    private void waitIfHot(SmoothPrefs prefs) {
-        if (Build.VERSION.SDK_INT < 29) return;
-        if (prefs != null && !prefs.pauseWhenHot() && !prefs.gentle()) return;
-        int threshold = (prefs != null && prefs.gentle())
-                ? PowerManager.THERMAL_STATUS_MODERATE
-                : PowerManager.THERMAL_STATUS_SEVERE;
-        try {
-            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
-            if (pm == null) return;
-            for (int i = 0; i < 24; i++) {
-                if (CANCEL.get()) return;
-                int status = pm.getCurrentThermalStatus();
-                if (status < threshold) return;
-                progressLabel = "Paused — phone is getting hot…";
-                notifyProgress(progressLabel, 0);
+    private void waitForPhone(SmoothPrefs prefs) {
+        while (!CANCEL.get()) {
+            PhoneGuard.Snapshot s = PhoneMonitor.snapshot(this);
+            String reason = PhoneGuard.pauseReason(s,
+                    prefs.batteryGuard(), prefs.gentle(), prefs.batteryPausePct());
+            PAUSE.set(reason != null);
+            if (reason == null) return;
+            progressLabel = "Paused — " + reason + (currentFileName.isEmpty() ? "" : " · " + currentFileName);
+            notifyProgress(progressLabel, 0);
+            AppLog.w(TAG, "phone guard waiting: " + reason + " | " + PhoneGuard.summary(s));
+            try {
                 Thread.sleep(5000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
             }
-        } catch (Exception ignored) {
-            // Thermal API unavailable (e.g. headless guest): proceed.
         }
+    }
+
+    /**
+     * Background phone monitor for the whole batch (v1.5.0): samples
+     * battery/temperature/thermal/RAM/CPU every 15 s, logs a one-line
+     * summary, and drives the PAUSE flag the transcoder holds on.
+     * Transitions (pause/resume) are logged at warning/info level and
+     * shown in the progress notification.
+     */
+    private Thread startPhoneMonitor(final SmoothPrefs prefs, final AtomicBoolean stop) {
+        Thread t = new Thread(() -> {
+            PhoneGuard.Snapshot prev = null;
+            while (!stop.get() && running) {
+                PhoneGuard.Snapshot s = PhoneMonitor.snapshot(CompressService.this);
+                int cpu = prev != null ? PhoneGuard.cpuPercentBetween(prev, s) : -1;
+                prev = s;
+                String reason = PhoneGuard.pauseReason(s,
+                        prefs.batteryGuard(), prefs.gentle(), prefs.batteryPausePct());
+                boolean paused = reason != null;
+                if (paused != PAUSE.get()) {
+                    PAUSE.set(paused);
+                    if (paused) {
+                        AppLog.w(TAG, "phone guard PAUSE: " + reason + " | " + PhoneGuard.summary(s, cpu));
+                        progressLabel = "Paused — " + reason
+                                + (currentFileName.isEmpty() ? "" : " · " + currentFileName);
+                        notifyProgress(progressLabel, (int) Math.round(progress * 100));
+                    } else {
+                        AppLog.i(TAG, "phone guard RESUME | " + PhoneGuard.summary(s, cpu));
+                    }
+                } else if (paused) {
+                    // Keep the reason visible while held (onProgress is
+                    // not firing because the transcoder is waiting).
+                    progressLabel = "Paused — " + reason
+                            + (currentFileName.isEmpty() ? "" : " · " + currentFileName);
+                }
+                AppLog.d(TAG, PhoneGuard.summary(s, cpu));
+                try {
+                    Thread.sleep(15000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }, "smooth-phone-monitor");
+        t.setDaemon(true);
+        t.start();
+        return t;
     }
 
     private int batteryPercent() {
@@ -344,6 +413,7 @@ public final class CompressService extends Service {
 
     private synchronized void finish(String msg, boolean notify) {
         AppLog.i(TAG, "batch finish: " + msg);
+        PAUSE.set(false);
         running = false;
         progress = 0;
         progressLabel = "";

@@ -57,6 +57,7 @@ public final class Transcoder {
     }
 
     private final AtomicBoolean cancel;
+    private final AtomicBoolean pauseFlag;
     private final Listener listener;
 
     // encoder/muxer drain state
@@ -101,7 +102,12 @@ public final class Transcoder {
     private boolean loggedGetImageFail = false;
 
     public Transcoder(AtomicBoolean cancelFlag, Listener listener) {
+        this(cancelFlag, null, listener);
+    }
+
+    public Transcoder(AtomicBoolean cancelFlag, AtomicBoolean pauseFlag, Listener listener) {
         this.cancel = cancelFlag != null ? cancelFlag : new AtomicBoolean(false);
+        this.pauseFlag = pauseFlag != null ? pauseFlag : new AtomicBoolean(false);
         this.listener = listener;
     }
 
@@ -113,6 +119,29 @@ public final class Transcoder {
 
     private void checkCancel() throws Cancelled {
         if (cancel.get()) throw new Cancelled();
+    }
+
+    /**
+     * Phone-guard pause (v1.5.0): while the service's monitor says the
+     * phone is hot/low, stop feeding codecs and wait. The encode is
+     * never cancelled or restarted by pausing - codec state is simply
+     * held (no frames are fed, decoder/encoder buffers stay queued).
+     * Cancel still wins immediately.
+     */
+    private void waitWhilePaused() throws Cancelled {
+        if (!pauseFlag.get()) return;
+        log("phone guard: pausing encode (battery/heat) - work is held, not cancelled");
+        if (listener != null) listener.onStatus("paused - phone guard (battery/heat)");
+        while (pauseFlag.get()) {
+            checkCancel();
+            try {
+                Thread.sleep(250);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                checkCancel();
+            }
+        }
+        log("phone guard: resuming encode");
     }
 
     /** Drain encoder output into the muxer. Returns true when EOS was seen. */
@@ -552,6 +581,7 @@ public final class Transcoder {
             long guard = 0;
             while (!decDone) {
                 checkCancel();
+                waitWhilePaused();
                 if (++guard > 2_000_000) throw new IOException("audio transcode stalled");
                 if (!decInEos) {
                     int ii = decA.dequeueInputBuffer(2000);
@@ -814,6 +844,7 @@ public final class Transcoder {
 
             while (!decFinished) {
                 checkCancel();
+                waitWhilePaused();
                 if (++guard > 2_000_000) throw new IOException("transcode stalled at frame " + framesDecoded);
 
                 if (!decInEos) {
@@ -1135,6 +1166,25 @@ public final class Transcoder {
         ByteBuffer db = dp.getBuffer();
         int sr = sp.getRowStride(), sPixel = sp.getPixelStride();
         int dr = dp.getRowStride(), dPixel = dp.getPixelStride();
+        // Fast path (v1.5.0 CPU saving): unscaled 1:1 copy moves whole rows
+        // in bulk - byte-identical to the per-pixel loop below, but without
+        // per-pixel ByteBuffer bounds checks. Common when the target size
+        // equals the source (no-resize jobs, chroma planes at same size).
+        if (sx0 == dx0 && sy0 == dy0 && sw == dw && sh == dh && sPixel == 1 && dPixel == 1) {
+            int rowLen = Math.min(dw, Math.min(sr - sx0, dr - dx0));
+            if (rowLen > 0) {
+                ByteBuffer s2 = sb.duplicate();
+                ByteBuffer d2 = db.duplicate();
+                byte[] row = new byte[rowLen];
+                for (int y = 0; y < dh; y++) {
+                    s2.position((sy0 + y) * sr + sx0);
+                    s2.get(row, 0, rowLen);
+                    d2.position((dy0 + y) * dr + dx0);
+                    d2.put(row, 0, rowLen);
+                }
+                return;
+            }
+        }
         for (int y = 0; y < dh; y++) {
             int sy = sy0 + (int) ((long) y * sh / dh);
             int srow = sy * sr;

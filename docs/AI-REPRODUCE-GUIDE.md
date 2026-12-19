@@ -334,16 +334,39 @@ producing output, or `attempt N failed … fed=300 out=0 … earlyAbort=true`
 followed by the next attempt succeeding. If every attempt fails, the log
 contains every encoder's advertised format list and counters.
 
-## 12. Release shape from v1.3.0 on
+## 12. Reproducing v1.5.0 (phone guard + monitor)
+
+Host class list gained `PhoneGuard`. The guard table lives in
+`PhoneGuard.pauseReason` (thermal >= SEVERE, or >= MODERATE when
+gentle; battery temp >= 42.0 C; unplugged below the prefs threshold).
+`PhoneMonitor.snapshot` is the only android-side reader (battery sticky
+intent, BatteryManager capacity, PowerManager thermal API 29+,
+ActivityManager RAM/PSS, Process CPU time), every field guarded so
+headless guests degrade to "unknown".
+
+Guest checks:
+
+```bash
+$P cmd click_text "Logs"; sleep 1     # Phone right now card + internal log
+$P shot --frame-dir "$D/frames" --out "$E/v150-logs.png"
+$P cmd click_text "Settings"; sleep 1 # Battery & heat: Guard switch + slider
+```
+
+On a real phone: start a long compression unplugged near the pause
+threshold (or watch Logs during any batch) - the log gains
+`phone at batch start/end` summaries, 15 s `phone:` samples, and
+`phone guard PAUSE/RESUME` lines; the notification shows the reason.
+
+## 13. Release shape from v1.3.0 on
 
 ```bash
 cd app/build/outputs/apk/release
 sha256sum *.apk > SHA256SUMS.txt
-gh release create v1.4.0 ./*.apk ./SHA256SUMS.txt \
-  --title "Smooth v1.4.0" --notes-file RELEASE_NOTES_140.md
+gh release create v1.5.0 ./*.apk ./SHA256SUMS.txt \
+  --title "Smooth v1.5.0" --notes-file RELEASE_NOTES_150.md
 ```
 
 Do **not** attach screenshots: they live in `docs/SCREENSHOTS.md`
 (gallery) and `test-evidence/` (raw frames). Verify with
-`gh release view v1.4.0 --json assets` (3 assets) and
+`gh release view v1.5.0 --json assets` (3 assets) and
 `curl -sI https://github.com/ampl0/smooth/releases/latest` (302).

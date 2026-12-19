@@ -1594,6 +1594,39 @@ public final class MainActivity extends Activity {
         c.addView(actions);
         p.addView(c);
 
+        // Live phone state (battery/heat/RAM) - refreshed with the page.
+        LinearLayout phoneCard = card();
+        phoneCard.addView(text("Phone right now", 16, true, INK));
+        PhoneGuard.Snapshot ps = PhoneMonitor.snapshot(this);
+        StringBuilder pb = new StringBuilder();
+        pb.append("Battery: ").append(ps.batteryPct < 0 ? "unknown" : ps.batteryPct + "%")
+                .append(ps.charging ? " · charging" : ps.plugged ? " · plugged" : " · unplugged")
+                .append(" · ").append(PhoneGuard.tempLabel(ps.tempX10))
+                .append(" · health ").append(PhoneGuard.healthLabel(ps.health));
+        if (ps.capacityPct >= 0) pb.append(" · capacity ").append(ps.capacityPct).append("%");
+        pb.append("\nThermal: ").append(PhoneGuard.thermalLabel(ps.thermal))
+                .append(prefs.gentle() ? " (Gentle pauses at MODERATE)" : " (guard pauses at SEVERE)");
+        if (ps.processPssKb >= 0) {
+            pb.append("\nSmooth RAM (PSS): ").append(CompressPlanner.Fmt.size(ps.processPssKb * 1024L));
+        }
+        if (ps.cpuTimeMs >= 0) {
+            pb.append("\nSmooth CPU time: ").append(CompressPlanner.Fmt.duration(ps.cpuTimeMs)).append(" total");
+        }
+        if (ps.availMemBytes >= 0 && ps.totalMemBytes > 0) {
+            pb.append("\nPhone RAM free: ").append(CompressPlanner.Fmt.size(ps.availMemBytes))
+                    .append(" of ").append(CompressPlanner.Fmt.size(ps.totalMemBytes))
+                    .append(ps.lowMemory ? " · LOW" : "");
+        }
+        pb.append("\nGuard: ").append(prefs.batteryGuard()
+                ? "ON - pauses (never cancels) below " + prefs.batteryPausePct()
+                        + "% unplugged, at 42.0°C, or on thermal throttling"
+                : "OFF - compression will not pause for battery/heat");
+        TextView phoneBody = text(pb.toString(), 13.5f, false, MUTED);
+        LinearLayout.LayoutParams pbLp = matchWrap(); pbLp.topMargin = dp(4);
+        phoneBody.setLayoutParams(pbLp);
+        phoneCard.addView(phoneBody);
+        p.addView(phoneCard);
+
         LinearLayout logCard = card();
         logCard.addView(text("Latest lines", 14, true, INK));
         TextView body = text(AppLog.size() == 0 ? "No log lines yet — compress a video and the attempt details will appear here."
@@ -1680,8 +1713,14 @@ public final class MainActivity extends Activity {
         battery.addView(text("Battery & heat", 16, true, INK));
         battery.addView(switchRow("Gentle mode", "Lowest encoder complexity, pauses earlier when warm, stops under 15% battery unplugged",
                 prefs.gentle(), on -> prefs.setGentle(on)));
-        battery.addView(switchRow("Pause when hot", "Briefly pause jobs while the phone reports severe thermal throttling",
-                prefs.pauseWhenHot(), on -> prefs.setPauseWhenHot(on)));
+        battery.addView(switchRow("Guard battery & heat", "Continuously pause compression (never cancel it) when the battery runs low unplugged, gets hot, or the phone is thermally throttling. Jobs resume by themselves - and every reading lands in the Logs tab",
+                prefs.batteryGuard(), on -> { prefs.setBatteryGuard(on); rebuildCurrent(); }));
+        if (prefs.batteryGuard()) {
+            battery.addView(seekRow(prefs.batteryPausePct(), 5, 50, 5, v -> {
+                prefs.setBatteryPausePct(v);
+                return "Pause unplugged below " + v + "%";
+            }));
+        }
         // frame-rate cap dropdown list
         LinearLayout fpsRow = new LinearLayout(this);
         fpsRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1754,7 +1793,7 @@ public final class MainActivity extends Activity {
 
         LinearLayout about = card();
         about.addView(text("About Smooth", 16, true, INK));
-        TextView ab = text("Version 1.4.1 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
+        TextView ab = text("Version 1.5.0 · 100% offline (no INTERNET permission)\nCompression uses Android's built-in MediaCodec — no uploads, no account, nothing leaves the phone.",
                 13.5f, false, MUTED);
         LinearLayout.LayoutParams abLp = matchWrap(); abLp.topMargin = dp(4);
         about.addView(ab, abLp);

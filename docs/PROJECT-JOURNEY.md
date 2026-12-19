@@ -514,3 +514,22 @@ configuration that produced frames is remembered per codec
 next time. On that phone, file two onward starts at NV12 — one progress
 run, no wasted pass. The ladder still falls back through every other
 configuration if the learned one ever stops working.
+
+## 16. v1.5.0 — "is battery protection really implemented?"
+
+Fair question, honest answer at the time: barely. Gentle mode existed,
+a thermal check ran *between* files (and gave up after two minutes),
+and a <15% battery check ran once at batch start. A single long encode
+— exactly the job most likely to heat a phone and drain it — ran
+unmonitored from first frame to last. v1.5.0 closes that properly:
+a monitor thread samples battery level/temperature/health, thermal
+status, process CPU time and RAM (own PSS + device free) every 15 s
+during batches, logs one-line summaries plus batch-start/end drain and
+average CPU, and drives a pause flag the transcoder honours between
+frames — holding codec state, never cancelling. The decision logic is
+pure (`PhoneGuard.pauseReason`): thermal SEVERE (MODERATE in Gentle),
+battery >= 42°C, or unplugged below the user's threshold (default 15%).
+Settings gained the master Guard switch + threshold slider (replacing
+the old pause-when-hot switch), and the Logs tab gained a live
+"Phone right now" card. The unscaled-copy fast path cuts CPU per frame
+where output size equals source. Host suite 75 -> 84.

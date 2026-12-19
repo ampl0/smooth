@@ -57,6 +57,18 @@ public final class SmoothPrefs {
     public boolean gentle() { return sp.getBoolean("gentle", false); }
     public void setGentle(boolean v) { sp.edit().putBoolean("gentle", v).apply(); }
 
+    /** Battery & heat guard (v1.5.0): continuously pause - never cancel -
+     *  compression when the phone is thermally throttling, the battery
+     *  is hot, or the battery is low while unplugged. Default on. */
+    public boolean batteryGuard() { return sp.getBoolean("battery_guard", true); }
+    public void setBatteryGuard(boolean v) { sp.edit().putBoolean("battery_guard", v).apply(); }
+
+    /** Unplugged-battery pause threshold in percent (5..50, default 15). */
+    public int batteryPausePct() { return sp.getInt("battery_pause_pct", 15); }
+    public void setBatteryPausePct(int v) {
+        sp.edit().putInt("battery_pause_pct", Math.max(5, Math.min(50, v))).apply();
+    }
+
     public boolean pauseWhenHot() { return sp.getBoolean("pause_hot", true); }
     public void setPauseWhenHot(boolean v) { sp.edit().putBoolean("pause_hot", v).apply(); }
 

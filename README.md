@@ -48,7 +48,22 @@ demo clip:
 5. **History** remembers every compression, failure, skip — and every file
    you delete from there stays as a tombstone entry.
 
-## What's new in 1.4.1
+## What's new in 1.5.0
+
+- **Phone-care monitoring + guard, really implemented.** The Logs tab
+  shows live battery %/charging, battery temperature, health/capacity,
+  thermal state, Smooth's RAM and CPU time, and free phone RAM. During
+  batches the phone is sampled every 15 s into the log (with battery
+  drain + average CPU at batch end).
+- **Guard battery & heat (Settings, on by default).** Compression
+  *pauses mid-file* — never cancels — when the battery drops below your
+  unplugged threshold (default 15%), reaches 42°C, or the phone is
+  thermally throttling, then resumes by itself. Gentle mode pauses at
+  moderate thermal instead of severe.
+- **84 host checks.**
+
+### Earlier: 1.4.1
+
 
 - **Progress bar no longer runs twice per video.** It was driven by
   decoder timestamps on every encoder attempt, so a silently-failing

@@ -338,6 +338,26 @@ Mechanism (code-read): progress was emitted from decoder pts on every
   lands on 100% after a successful flush-only encode.
 ```
 
+## v1.5.0 (phone guard + monitor)
+
+```
+Host: 84/84 PASS (test-evidence/host-test.txt; 9 new PhoneGuard checks:
+  healthy proceeds, low-unplugged pauses, charging-low proceeds, hot
+  battery pauses even plugged, thermal SEVERE pauses, Gentle pauses at
+  MODERATE while normal does not, guard-off never pauses, CPU% between
+  samples, labels/summary formatting).
+Static/compile: Gradle assembleRelease green (PhoneMonitor is
+  android-only and excluded from the host javac list; PhoneGuard is in).
+Guest (final APK): Logs tab "Phone right now" card renders with the
+  guest's unknown/sentinel battery+thermal readings without crashing;
+  Settings Battery & heat shows the Guard switch + threshold slider;
+  a compress attempt still stops at the guest extractor limit, now
+  with phone-at-batch-start log lines around it. The guest has no real
+  battery/thermal sensors and no extractor, so a real pause/resume
+  cycle and real readings remain device-only verification.
+Evidence: test-evidence/v150-*.png.
+```
+
 ## Layer 4: real device (not done here)
 
 Actual transcode quality/speed, SAF write-back + delete, preset-folder

@@ -429,6 +429,61 @@ public final class TestMain {
                         && EncoderDiagnostics.preferAttempt(null, "x").isEmpty(),
                 "unchanged");
 
+        // ---- v1.5.0 phone guard decisions (pure logic)
+        PhoneGuard.Snapshot healthy = new PhoneGuard.Snapshot();
+        healthy.batteryPct = 62; healthy.charging = false; healthy.plugged = false;
+        healthy.tempX10 = 368; healthy.thermal = PhoneGuard.THERMAL_NONE;
+        healthy.availMemBytes = 2_000_000_000L; healthy.totalMemBytes = 6_000_000_000L;
+        healthy.processPssKb = 180 * 1024;
+        check("phone guard healthy proceeds",
+                PhoneGuard.pauseReason(healthy, true, false, 15) == null, "62% 36.8C NONE");
+        PhoneGuard.Snapshot lowBatt = new PhoneGuard.Snapshot();
+        lowBatt.batteryPct = 9; lowBatt.plugged = false; lowBatt.tempX10 = 350;
+        lowBatt.thermal = PhoneGuard.THERMAL_NONE;
+        String lowReason = PhoneGuard.pauseReason(lowBatt, true, false, 15);
+        check("phone guard pauses low unplugged battery",
+                lowReason != null && lowReason.contains("battery low"), String.valueOf(lowReason));
+        lowBatt.plugged = true;
+        check("phone guard charging low battery proceeds",
+                PhoneGuard.pauseReason(lowBatt, true, false, 15) == null, "plugged");
+        PhoneGuard.Snapshot hotBatt = new PhoneGuard.Snapshot();
+        hotBatt.batteryPct = 80; hotBatt.plugged = true; hotBatt.tempX10 = 430;
+        hotBatt.thermal = PhoneGuard.THERMAL_NONE;
+        String hotReason = PhoneGuard.pauseReason(hotBatt, true, false, 15);
+        check("phone guard pauses hot battery even charging",
+                hotReason != null && hotReason.contains("hot"), String.valueOf(hotReason));
+        PhoneGuard.Snapshot thermally = new PhoneGuard.Snapshot();
+        thermally.batteryPct = 80; thermally.plugged = true; thermally.tempX10 = 360;
+        thermally.thermal = PhoneGuard.THERMAL_SEVERE;
+        check("phone guard pauses on thermal severe",
+                PhoneGuard.pauseReason(thermally, true, false, 15) != null, "SEVERE");
+        thermally.thermal = PhoneGuard.THERMAL_MODERATE;
+        check("phone guard gentle pauses at moderate, normal does not",
+                PhoneGuard.pauseReason(thermally, true, true, 15) != null
+                        && PhoneGuard.pauseReason(thermally, true, false, 15) == null,
+                "MODERATE gentle-only");
+        check("phone guard off never pauses",
+                PhoneGuard.pauseReason(lowBatt, false, false, 15) == null
+                        && PhoneGuard.pauseReason(hotBatt, false, false, 15) == null
+                        && PhoneGuard.pauseReason(thermally, false, true, 15) == null,
+                "guard off");
+        PhoneGuard.Snapshot cpuA = new PhoneGuard.Snapshot();
+        cpuA.cpuTimeMs = 1000; cpuA.wallMs = 10_000;
+        PhoneGuard.Snapshot cpuB = new PhoneGuard.Snapshot();
+        cpuB.cpuTimeMs = 2500; cpuB.wallMs = 20_000;
+        check("phone guard cpu percent between samples",
+                PhoneGuard.cpuPercentBetween(cpuA, cpuB) == 15
+                        && PhoneGuard.cpuPercentBetween(cpuB, cpuA) == -1
+                        && PhoneGuard.cpuPercentBetween(null, cpuB) == -1,
+                "1500ms cpu / 10000ms wall = 15%");
+        check("phone guard labels and summary",
+                PhoneGuard.thermalLabel(PhoneGuard.THERMAL_SEVERE).equals("SEVERE")
+                        && PhoneGuard.healthLabel(2).equals("Good")
+                        && PhoneGuard.tempLabel(368).equals("36.8°C")
+                        && PhoneGuard.summary(healthy, 42).contains("cpu 42%")
+                        && PhoneGuard.summary(healthy, 42).contains("batt 62%"),
+                PhoneGuard.summary(healthy, 42));
+
         System.out.println("----");
         System.out.println("passed=" + passed + " failed=" + failed);
         System.exit(failed == 0 ? 0 : 1);
